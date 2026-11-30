@@ -85,8 +85,14 @@ def test_explicit_versions_only_and_divergence_retained():
     assert vers == {"2.4.58", "2.4.59"}
     assert any(d["field"] == "version" and set(d["values"]) == {"2.4.58", "2.4.59"}
                for d in aep["divergences"])
-    # No observed_version -> no version promoted; CPE never inferred.
-    aep2 = build_asset_evidence_package([_fp(), _enum()])
+    # No explicit version anywhere (no observed_version AND no version header) -> none promoted.
+    bare = {"role": "ENUMERATION", "profile": {
+        "target": _TARGET, "technology_findings": [
+            {"technology": "WidgetX", "confidence_level": "low", "evidence_strength_score": 1}],
+        "observations": [{"url": "http://127.0.0.1:8080/WebGoat", "method": "GET", "status_code": 200,
+                          "headers": {}, "cookie_names": []}],
+        "surface_candidates": [], "integrity": {"canonical_sha256": "bare-seal"}}}
+    aep2 = build_asset_evidence_package([bare])
     assert aep2["versions"] == [] and aep2["cpe_candidates"] == []
 
 
