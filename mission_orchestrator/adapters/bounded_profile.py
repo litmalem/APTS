@@ -59,8 +59,10 @@ def parse_batch(observation,data):
         evidence_strength_index_max=max((f['evidence_strength_score'] for f in findings),default=0),
         scan_status='PARTIAL' if observation['collection_errors'] or any(f['redirect_blocked'] or f['truncated'] for f in frames) else 'COMPLETED')
     binding={k:observation[k] for k in ('connected','peer_ip','response_bytes','response_sha256','byte_limit_reached')};binding['http_status']=statuses[0]
-    return {'schema_version':'web-technology-observation-v4','target':observation['target'],'mode':mode,
-        **({'surface_candidates':normalized['surface_candidates']} if enumeration else {}),
+    return {'schema_version':'web-technology-observation-v5','target':observation['target'],'mode':mode,
+        **({'surface_candidates':normalized['surface_candidates'],
+            'forms':normalized['forms'],'parameters':normalized['parameters'],
+            'object_reference_params':normalized['object_reference_params']} if enumeration else {}),
         **({'enumeration_context':enumeration_context} if enumeration and enumeration_context is not None else {}),
         'observations':observations,'technology_findings':findings,'scan_metrics':metrics,'network_binding':binding,
         'fingerprint_status':'SIGNATURES_FOUND' if findings else 'NO_MATCH','favicon_status':normalized['favicon_status'],

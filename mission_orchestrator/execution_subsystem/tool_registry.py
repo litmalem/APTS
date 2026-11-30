@@ -60,7 +60,7 @@ WPT_CAPABILITY_PROFILES = (
         },
         "result_schema": {
             "type": "object", "required": ["schema_version", "target", "mode", "observations", "scan_metrics"],
-            "properties": {"schema_version": {"const": "web-technology-observation-v4"},
+            "properties": {"schema_version": {"const": "web-technology-observation-v5"},
                            "target": {"type": "string"}, "mode": {"const": "fingerprinting"},
                            "observations": {"type": "array"}, "technology_findings": {"type": "array"},
                            "scan_metrics": {"type": "object", "required": ["scan_status", "requests_planned",
@@ -86,9 +86,11 @@ WPT_CAPABILITY_PROFILES = (
         "result_schema": {
             "type": "object", "required": ["schema_version", "target", "mode", "observations", "scan_metrics",
                                              "surface_candidates"],
-            "properties": {"schema_version": {"const": "web-technology-observation-v4"},
+            "properties": {"schema_version": {"const": "web-technology-observation-v5"},
                            "target": {"type": "string"}, "mode": {"const": "enumeration"},
                            "observations": {"type": "array"}, "surface_candidates": {"type": "array"},
+                           "forms": {"type": "array"}, "parameters": {"type": "array"},
+                           "object_reference_params": {"type": "array"},
                            "scan_metrics": {"type": "object", "required": ["scan_status", "requests_planned",
                                "responses_received", "response_rate_percent", "request_errors"]}},
         },

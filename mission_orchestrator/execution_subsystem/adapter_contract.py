@@ -129,7 +129,7 @@ def bounded_web_profile_contract():
     return {"schema_version":"apts-bounded-web-profile-collection-v2","max_requests":6,
         "fixed_probes":["application_root","favicon.ico"],"max_redirects_per_probe":2,
         "same_origin_required":True,"target_path_prefix_required":True,"fresh_authorization_per_request":True,
-        "result_schema":"web-technology-observation-v4"}
+        "result_schema":"web-technology-observation-v5"}
 
 
 def bounded_enumeration_contract():
@@ -141,4 +141,4 @@ def bounded_enumeration_contract():
         'base_probes':['/','/robots.txt','/sitemap.xml','/.well-known/security.txt','/favicon.ico'],
         'cti_derived_probes':True,'cti_probe_registry':'adapters.profile_engine.CTI_SURFACE_PROBES',
         'redirects':False,'target_path_prefix_required':True,'fresh_authorization_per_request':True,
-        'result_schema':'web-technology-observation-v4','cti_is_authorization':False}
+        'result_schema':'web-technology-observation-v5','cti_is_authorization':False}

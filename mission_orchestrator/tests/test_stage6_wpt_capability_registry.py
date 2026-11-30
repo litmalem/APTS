@@ -47,7 +47,7 @@ def test_both_wpt_adapters_are_fixed_and_historical_contract_is_preserved():
     from execution_subsystem.adapter_contract import legacy_wpt_capability_profiles,bounded_web_profile_contract
     assert contract["registered_capability_profiles"] == legacy_wpt_capability_profiles()
     assert bounded_web_profile_contract()["max_requests"] == 6
-    assert wpt_capability_profile_definitions()[0]["result_schema"]["properties"]["schema_version"]["const"] == "web-technology-observation-v4"
+    assert wpt_capability_profile_definitions()[0]["result_schema"]["properties"]["schema_version"]["const"] == "web-technology-observation-v5"
     profile, enumeration = contract["registered_capability_profiles"]
     assert profile["adapter_id"] in {adapter.adapter_id for adapter in ADAPTERS}
     selected = select_adapter({"action": profile["action"],

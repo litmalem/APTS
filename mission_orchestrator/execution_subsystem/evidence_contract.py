@@ -173,6 +173,6 @@ def verify_evidence(value):
 
 
 def observation_network_binding(observation):
-    if isinstance(observation,dict) and observation.get("schema_version")=="web-technology-observation-v4":
+    if isinstance(observation,dict) and observation.get("schema_version") in ("web-technology-observation-v4","web-technology-observation-v5"):
         return observation["network_binding"]
     return observation

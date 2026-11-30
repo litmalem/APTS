@@ -217,7 +217,7 @@ class WPTIntakeService:
     @staticmethod
     def _safe_observation(value, depth=0):
         """Bound and reject sensitive/raw response fields before result persistence."""
-        if depth==0 and isinstance(value,dict) and value.get("schema_version")=="web-technology-observation-v4":
+        if depth==0 and isinstance(value,dict) and value.get("schema_version") in ("web-technology-observation-v4","web-technology-observation-v5"):
             from adapters.profile_contract import validate_profile
             try:return deepcopy(validate_profile(value))
             except (ValueError,TypeError,KeyError,AttributeError) as exc:raise ExecutionRequestValidationError("Invalid sanitized bounded WPT result") from exc
@@ -340,7 +340,7 @@ class WPTIntakeService:
             "result_sha256": runtime_result["integrity"].get("canonical_sha256"),
         }
         observation = safe_result['observation']
-        if isinstance(observation, dict) and observation.get('schema_version') == 'web-technology-observation-v4':
+        if isinstance(observation, dict) and observation.get('schema_version') in ('web-technology-observation-v4','web-technology-observation-v5'):
             if observation.get('target') != intake['target']['target_value'] or observation.get('mode') != intake['profile']:
                 raise ExecutionRequestIntegrityError('WPT observation target/profile binding mismatch')
         record = {

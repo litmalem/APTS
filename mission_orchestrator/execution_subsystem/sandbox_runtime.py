@@ -224,7 +224,7 @@ class ResourceSandbox:
 
 def _validate_web_fingerprint_result(value):
     """Reject worker output outside the sealed, bounded WPT observation contract."""
-    if isinstance(value,dict) and value.get("schema_version")=="web-technology-observation-v4":
+    if isinstance(value,dict) and value.get("schema_version") in ("web-technology-observation-v4","web-technology-observation-v5"):
         from adapters.profile_contract import validate_profile
         try:validate_profile(value)
         except (ValueError,TypeError,KeyError,AttributeError) as exc:raise ExecutionSourceRejected("INVALID_WEB_FINGERPRINT_RESULT") from exc

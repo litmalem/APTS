@@ -77,6 +77,16 @@ TECHNOLOGY_TYPES = {
 }
 
 
+# WS3-B surface parsing: a parameter name is treated as an object reference when
+# it looks like a direct object identifier (id / *_id / uid / guid / uuid / *Id).
+_OBJECT_REF_PARAM = re.compile(r'(?i)^(?:id|[a-z0-9]*_id|[a-z0-9]*id|uid|guid|uuid|ref|key)$')
+_ANTI_CSRF_NAME = re.compile(r'(?i)csrf|xsrf|authenticity_token|__requestverificationtoken|_token')
+# Bounds so a hostile/huge page can never grow the sealed observation unboundedly.
+_MAX_FORMS = 20
+_MAX_FIELDS_PER_FORM = 30
+_MAX_PARAMS = 60
+
+
 class _HTMLSignals(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -86,6 +96,14 @@ class _HTMLSignals(HTMLParser):
         self.scripts = []
         self.links = []
         self.attributes = []
+        # WS3-B structured surface: forms, their fields, and anti-CSRF signal.
+        self.forms = []
+        self.param_names = []  # deterministic, de-duplicated order of first sight
+        self._form = None
+    def _add_param(self, name):
+        name = str(name or '').strip()[:100]
+        if name and name not in self.param_names and len(self.param_names) < _MAX_PARAMS:
+            self.param_names.append(name)
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == 'title': self.in_title = True
@@ -95,6 +113,20 @@ class _HTMLSignals(HTMLParser):
                 self.meta.append({'name': name, 'value': attrs['content'][:200]})
         if tag == 'script' and attrs.get('src'): self.scripts.append(attrs['src'][:500])
         if tag == 'a' and attrs.get('href'): self.links.append(attrs['href'][:500])
+        if tag == 'form' and len(self.forms) < _MAX_FORMS:
+            self._form = {'method': str(attrs.get('method') or 'GET').strip().upper()[:10] or 'GET',
+                          'action': str(attrs.get('action') or '')[:500],
+                          'fields': [], 'anti_csrf_token': False}
+            self.forms.append(self._form)
+        if tag in ('input', 'select', 'textarea', 'button'):
+            fname = str(attrs.get('name') or '').strip()[:100]
+            if fname:
+                self._add_param(fname)
+                if self._form is not None and len(self._form['fields']) < _MAX_FIELDS_PER_FORM \
+                        and fname not in self._form['fields']:
+                    self._form['fields'].append(fname)
+                if _ANTI_CSRF_NAME.search(fname) and self._form is not None:
+                    self._form['anti_csrf_token'] = True
         for key, value in attrs.items():
             if key in ('ng-version', 'data-reactroot', 'data-v-app', 'data-vue-meta'):
                 self.attributes.append({'name': key, 'value': str(value or '')[:100]})
@@ -102,6 +134,7 @@ class _HTMLSignals(HTMLParser):
                 self.attributes.append({'name': key, 'value': str(value)[:500]})
     def handle_endtag(self, tag):
         if tag == 'title': self.in_title = False
+        if tag == 'form': self._form = None
     def handle_data(self, data):
         if self.in_title and sum(map(len, self.title_text)) < 300:
             self.title_text.append(data[:300])
@@ -135,6 +168,28 @@ def plan_requests(target: str, mode: str, enumeration_context=None) -> list[dict
 
 def _clean(value, limit=200):
     return ' '.join(str(value).split())[:limit]
+
+
+def _query_param_names(url):
+    """Deterministic, bounded query-parameter names from a URL (no values)."""
+    from urllib.parse import parse_qsl, urlsplit
+    names = []
+    try:
+        for key, _ in parse_qsl(urlsplit(str(url or '')).query, keep_blank_values=True):
+            key = str(key).strip()[:100]
+            if key and key not in names and len(names) < _MAX_PARAMS:
+                names.append(key)
+    except Exception:
+        pass
+    return names
+
+
+def _endpoint_path(url):
+    from urllib.parse import urlsplit
+    try:
+        return (urlsplit(str(url or '')).path or '/')[:500]
+    except Exception:
+        return '/'
 
 
 def _extract_findings(headers, html, parser, cookie_names=(), redirect_locations=()):
@@ -320,6 +375,9 @@ def normalize_responses(target: str, mode: str, responses: list[dict], enumerati
     if not isinstance(responses, list) or len(responses) > len(planned):
         raise ValueError('Response count exceeds bounded request plan')
     observations, candidates = [], []
+    # WS3-B structured surface accumulators (enumeration mode), top-level & bounded.
+    surface_forms, surface_params, surface_object_refs = [], [], []
+    _param_seen = set()
     response_count = html_count = request_error_count = 0
     for i, response in enumerate(responses):
         if not isinstance(response, dict): continue
@@ -376,6 +434,22 @@ def normalize_responses(target: str, mode: str, responses: list[dict], enumerati
             if parser.meta: item['meta_signals'] = parser.meta[:20]
             item['script_sources'] = parser.scripts[:40]
             item['html_bytes_observed'] = len(html.encode('utf-8', errors='replace'))
+            if mode == 'enumeration':
+                endpoint = _endpoint_path(request['url'])
+                for form in parser.forms:
+                    if len(surface_forms) >= _MAX_FORMS:
+                        break
+                    surface_forms.append({'endpoint': endpoint, 'method': form['method'],
+                                          'fields': form['fields'][:_MAX_FIELDS_PER_FORM],
+                                          'anti_csrf_token': bool(form['anti_csrf_token'])})
+                for name in list(parser.param_names) + _query_param_names(request['url']):
+                    key = (endpoint, name)
+                    if key in _param_seen or len(surface_params) >= _MAX_PARAMS:
+                        continue
+                    _param_seen.add(key)
+                    surface_params.append({'endpoint': endpoint, 'name': name})
+                    if _OBJECT_REF_PARAM.match(name):
+                        surface_object_refs.append({'endpoint': endpoint, 'name': name})
         digest = str(response.get('body_sha256') or '').lower()
         if (request.get('purpose') == 'favicon_fingerprint' and status is not None and 200 <= status < 300
                 and headers.get('content-type', '').split(';', 1)[0].strip().lower().startswith('image/')
@@ -441,6 +515,9 @@ def normalize_responses(target: str, mode: str, responses: list[dict], enumerati
                                'fingerprints_matched': len(findings),
                                'evidence_strength_index_max': max((f['evidence_strength_score'] for f in findings), default=0)},
               'surface_candidates': candidates if mode == 'enumeration' else [],
+              'forms': surface_forms if mode == 'enumeration' else [],
+              'parameters': surface_params if mode == 'enumeration' else [],
+              'object_reference_params': surface_object_refs if mode == 'enumeration' else [],
               'limitations': ['evidence-strength scores are deterministic rule-based indices, not probabilities',
                               'claims are indicators, not verified product/version facts',
                               'versions are not inferred unless an explicit version indicator is observed',
