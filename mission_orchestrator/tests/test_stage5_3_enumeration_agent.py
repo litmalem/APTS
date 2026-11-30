@@ -439,6 +439,53 @@ def test_20_persisted_enumeration_output_tamper_fails_integrity_check(tmp_path: 
         repo.get_enumeration_run(run["enumeration_run_id"])
 
 
+def test_persisted_v1_output_remains_readable_without_rewriting_evidence(tmp_path: Path):
+    from pentest_subsystem.enumeration import (
+        ENUMERATION_OUTPUT_HASH_DOMAIN, ENUMERATION_EVIDENCE_HASH_DOMAIN, _with_integrity,
+    )
+
+    repo, boundary, task, orch, recon, _, _ = _start_repo(tmp_path, "legacy53")
+    run, _ = repo.run_enumeration(
+        orch["orchestration_id"], enumeration_request(boundary, task, recon, "legacy53"))
+    assert run["output"]["schema_version"] == ENUMERATION_OUTPUT_SCHEMA_VERSION
+    core = deepcopy(run["output"])
+    core.pop("integrity")
+    core["schema_version"] = "apts-stage5.3-enumeration-output-v1"
+    for key in ("forms", "parameters", "object_reference_params",
+                "auth_state_transitions", "response_differentials"):
+        core.pop(key)
+    legacy = _with_integrity(core, domain=ENUMERATION_OUTPUT_HASH_DOMAIN)
+    bundle_core = deepcopy(run["evidence_bundle"])
+    bundle_core.pop("integrity")
+    bundle_core["output_sha256"] = legacy["integrity"]["canonical_sha256"]
+    bundle = _with_integrity(bundle_core, domain=ENUMERATION_EVIDENCE_HASH_DOMAIN)
+    output_json, bundle_json = json.dumps(legacy), json.dumps(bundle)
+    with sqlite3.connect(repo.sqlite_path) as conn:
+        conn.execute(
+            "UPDATE pentest_enumeration_runs SET output_json=?, output_sha256=?, "
+            "evidence_bundle_json=?, evidence_bundle_sha256=? WHERE enumeration_run_id=?",
+            (output_json, legacy["integrity"]["canonical_sha256"], bundle_json,
+             bundle["integrity"]["canonical_sha256"], run["enumeration_run_id"]))
+
+    restarted = EnumerationAgentRepository(repo.sqlite_path)
+    assert restarted.get_enumeration_run(run["enumeration_run_id"])["output"] == legacy
+    assert restarted.list_enumeration_runs()[0]["evidence_bundle"] == bundle
+    with sqlite3.connect(repo.sqlite_path) as conn:
+        assert conn.execute("SELECT output_json, evidence_bundle_json FROM pentest_enumeration_runs").fetchone() == (output_json, bundle_json)
+
+    tampered = deepcopy(legacy)
+    tampered["confidence"]["overall"] = -1
+    assert not verify_enumeration_output(tampered)
+    for key in ("tool_invocation_performed", "external_network_io_performed",
+                "target_actuation", "authorization_minted"):
+        unsafe = deepcopy(core)
+        unsafe["semantics"][key] = True
+        assert not verify_enumeration_output(_with_integrity(unsafe, domain=ENUMERATION_OUTPUT_HASH_DOMAIN))
+    unknown = deepcopy(core)
+    unknown["schema_version"] = "apts-stage5.3-enumeration-output-v999"
+    assert not verify_enumeration_output(_with_integrity(unknown, domain=ENUMERATION_OUTPUT_HASH_DOMAIN))
+
+
 def test_21_health_activates_stage53_and_preserves_non_execution_boundary(tmp_path: Path):
     service = EnumerationAgentService(EnumerationAgentRepository(tmp_path / "pentest.db"))
     health = service.health()
