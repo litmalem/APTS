@@ -202,8 +202,14 @@ class TargetBroker:
             raise ExecutionSourceRejected("RESOLVED_ADDRESS_OUTSIDE_SCOPE")
         return PinnedTarget(host, addresses[0], port, path, tls)
 
-    def observe(self, adapter, pinned, limits, *, deadline, before_io, authorization_header=None, runtime=None):
-        """before_io must revalidate GSS, sources, and the durable claim immediately before connect."""
+    def observe(self, adapter, pinned, limits, *, deadline, before_io, authorization_header=None, runtime=None,
+                request_body=None, request_content_type=None, cookie_header=None):
+        """before_io must revalidate GSS, sources, and the durable claim immediately before connect.
+
+        ``request_body`` (bytes) turns the single web-profile request into one bounded POST with that
+        body; ``cookie_header`` attaches a session Cookie on the request. Both are credential-bearing
+        (WS3-B B2 authenticated enumeration) and, like ``authorization_header``, are fail-closed behind
+        TLS: any credential over a non-TLS pin raises CREDENTIALS_REQUIRE_TLS."""
         tls_context = create_verified_tls_context() if pinned.tls else None
         fresh_deadline = before_io()
         if fresh_deadline is not None:
@@ -211,8 +217,14 @@ class TargetBroker:
         if runtime:
             runtime.tighten_deadline(deadline)
         authorization_header = authorization_header() if callable(authorization_header) else authorization_header
-        if authorization_header and not pinned.tls:
+        cookie_header = cookie_header() if callable(cookie_header) else cookie_header
+        if (authorization_header or cookie_header or request_body is not None) and not pinned.tls:
             raise ExecutionSourceRejected("CREDENTIALS_REQUIRE_TLS")
+        # Header values are placed on a request line verbatim; reject any CR/LF or control
+        # character so an untrusted session cookie can never inject a second header/request.
+        for value in (authorization_header, cookie_header, request_content_type):
+            if value is not None and re.search(r"[\r\n\x00-\x1f\x7f]", value):
+                raise ExecutionSourceRejected("INVALID_REQUEST_HEADER")
         timeout = min(limits["timeout_seconds"], deadline - time.monotonic())
         if timeout <= 0:
             raise TimeoutError("adapter deadline expired")
@@ -265,13 +277,26 @@ class TargetBroker:
                 else:
                     if adapter.operation in {"HTTP_HEAD", "WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION"}:
                         host = "[" + pinned.host + "]" if ":" in pinned.host else pinned.host
-                        method = "GET" if adapter.operation in {"WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION"} else "HEAD"
+                        if request_body is not None:
+                            # WS3-B B2: one fixed bounded login POST to the RoE-declared path.
+                            method = "POST"
+                        else:
+                            method = "GET" if adapter.operation in {"WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION"} else "HEAD"
                         # Fingerprinting uses exactly one GET to the authorized target path.
                         # Redirects are returned as metadata and are never followed.
-                        header = "" if authorization_header is None else "Authorization: " + authorization_header + "\r\n"
+                        header = ""
+                        if authorization_header is not None:
+                            header += "Authorization: " + authorization_header + "\r\n"
+                        if cookie_header:
+                            header += "Cookie: " + cookie_header + "\r\n"
+                        if request_body is not None:
+                            header += "Content-Type: " + (request_content_type or "application/x-www-form-urlencoded") + "\r\n"
+                            header += "Content-Length: " + str(len(request_body)) + "\r\n"
                         message = (f"{method} {pinned.path} HTTP/1.1\r\nHost: {host}:{pinned.port}\r\n"
                                    "User-Agent: APTS-AuthorizedAdapter/6.4\r\nAccept: text/html,application/xhtml+xml,*/*;q=0.1\r\n"
                                    "Accept-Encoding: identity\r\nConnection: close\r\n" + header + "\r\n").encode("ascii")
+                        if request_body is not None:
+                            message += request_body
                         if len(message) > limits["max_network_bytes"]:
                             raise ExecutionSourceRejected("REQUEST_BYTE_QUOTA_EXCEEDED")
                         if runtime:

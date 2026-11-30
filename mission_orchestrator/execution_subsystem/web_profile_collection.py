@@ -1,6 +1,6 @@
 """Fixed bounded collection; every connection goes through the Stage 6 broker."""
 import base64
-from dataclasses import replace
+from dataclasses import dataclass,replace
 import hashlib
 import logging
 import re
@@ -10,6 +10,42 @@ from urllib.parse import urljoin,urlsplit,urlunsplit
 from .execution_contract import ExecutionSourceRejected
 
 REDIRECTS={301,302,303,307,308}
+
+# WS3-B B2 cookie grammar (RFC 6265 cookie-name / cookie-octet), used to parse the
+# login Set-Cookie and to rebuild a header-injection-safe Cookie value.
+_COOKIE_NAME=re.compile(r'[A-Za-z0-9_!#$%&*+.^`|~-]{1,100}')
+_COOKIE_VALUE=re.compile(r'[A-Za-z0-9_%!#$&\'()*+./:<=>?@\[\]^{|}~-]{0,4096}')
+
+
+@dataclass(frozen=True)
+class AuthLogin:
+    """One fixed bounded login POST for authenticated enumeration (WS3-B B2).
+
+    Ephemeral and run-scoped: ``body`` carries LAB credentials drawn from the
+    RoE/authority context. It is held only for the duration of a single
+    ``collect_profile`` call, never persisted and never placed in the sealed
+    observation (the resulting session cookie is likewise jar-local)."""
+    path_suffix:str
+    body:bytes
+    content_type:str='application/x-www-form-urlencoded'
+
+
+def _session_cookie(data):
+    """Extract a header-injection-safe ``name=value; ...`` Cookie string from a
+    login response's Set-Cookie headers, or None when no valid session cookie is
+    present (invalid credentials / unauthenticated response -> fail closed)."""
+    header=data.partition(b'\r\n\r\n')[0]
+    pairs=[]
+    for line in header.split(b'\r\n')[1:]:
+        if not line.lower().startswith(b'set-cookie:'):continue
+        pair=line.split(b':',1)[1].strip().split(b';',1)[0].strip()
+        name,sep,value=pair.partition(b'=')
+        if not sep:continue
+        try:name,value=name.strip().decode('ascii'),value.strip().decode('ascii')
+        except UnicodeDecodeError:continue
+        if _COOKIE_NAME.fullmatch(name) and _COOKIE_VALUE.fullmatch(value):
+            pairs.append(name+'='+value)
+    return '; '.join(pairs) if pairs else None
 
 # OpenSSL X509 verify codes -> distinct operator-facing reason codes.
 _TLS_VERIFY_REASONS={10:'WEB_PROFILE_TLS_CERT_EXPIRED',9:'WEB_PROFILE_TLS_CERT_NOT_YET_VALID',
@@ -48,7 +84,7 @@ class RuntimeProxy:
     def __init__(self,runtime,capture): self.runtime=runtime;self.evidence_capture=capture
     def __getattr__(self,key): return getattr(self.runtime,key)
 
-def collect_profile(broker,adapter,pinned,target,limits,budget,*,deadline,before_io,validate_child,runtime=None,enumeration_context=None):
+def collect_profile(broker,adapter,pinned,target,limits,budget,*,deadline,before_io,validate_child,runtime=None,enumeration_context=None,auth_login=None):
     capture=BatchCapture();proxy=RuntimeProxy(runtime,capture) if runtime else None
     prefix=urlsplit(target).path.rstrip('/')
     enumeration = adapter.operation == 'WEB_PROFILE_ENUMERATION'
@@ -63,7 +99,40 @@ def collect_profile(broker,adapter,pinned,target,limits,budget,*,deadline,before
         suffixes = ('/','/favicon.ico')
     probes=[urlunsplit(urlsplit(target)._replace(path=prefix+suffix,query='',fragment='')) for suffix in suffixes]
     frames=[];errors=[];tls_reasons=[];requests=0;remaining=limits['max_network_bytes'];last_start=None;complete=False
+    cookie_header=None
     try:
+        if auth_login is not None:
+            # WS3-B B2: optional authenticated phase. One fixed bounded login POST to the
+            # RoE-declared path, carried through the SAME in-memory capture (so its bytes are
+            # sealed/evidenced exactly once with the rest of the run) but deliberately NOT
+            # recorded as a frame -- the parser maps frames 1:1 onto the deterministic probe
+            # plan, and the login is an auth precondition, not observed surface. The resulting
+            # session cookie stays jar-local (never persisted, never in the sealed observation)
+            # and is attached to every subsequent enumeration GET.
+            if not enumeration:
+                raise ExecutionSourceRejected('WEB_PROFILE_AUTH_REQUIRES_ENUMERATION')
+            if not pinned.tls:  # Decision 1(b): credentials only over TLS. Fail closed.
+                raise ExecutionSourceRejected('CREDENTIALS_REQUIRE_TLS')
+            login_url=urlunsplit(urlsplit(target)._replace(path=prefix+auth_login.path_suffix,query='',fragment=''))
+            login_child=replace(pinned,path=urlsplit(login_url).path or '/')
+            def authorize_login():
+                fresh=before_io();validate_child(login_url,login_child);return fresh
+            requests+=1;last_start=time.monotonic()
+            try:
+                raw=broker.observe(adapter,login_child,{**limits,'max_network_bytes':min(remaining,65536)},
+                    deadline=deadline,before_io=authorize_login,runtime=proxy,
+                    request_body=auth_login.body,request_content_type=auth_login.content_type)
+            except (OSError,TimeoutError) as exc:
+                logging.getLogger(__name__).warning('WPT auth login connection failed reason=%s',type(exc).__name__)
+                raise ExecutionSourceRejected('WEB_PROFILE_AUTH_LOGIN_FAILED') from exc
+            if not runtime:capture.observe_target(raw,complete=True)
+            data=base64.b64decode(raw['response_b64'],validate=True)
+            remaining-=len(data)+len(login_child.path.encode('ascii'))+len(login_child.host)+512
+            cookie_header=_session_cookie(data)
+            if cookie_header is None:
+                # No session established (bad/absent credentials) -> fail closed, no silent
+                # fall-through to an "authenticated" crawl that is really anonymous.
+                raise ExecutionSourceRejected('WEB_PROFILE_AUTH_NO_SESSION')
         for probe,initial in enumerate(probes):
             current=initial;seen=set()
             for hop in range(3):
@@ -83,7 +152,7 @@ def collect_profile(broker,adapter,pinned,target,limits,budget,*,deadline,before
                 request_limits={**limits,'max_network_bytes':min(remaining,65536 if enumeration else 270336 if probe==0 else 69632)}
                 requests+=1;last_start=time.monotonic()
                 try:
-                    raw=broker.observe(adapter,child,request_limits,deadline=deadline,before_io=authorize,runtime=proxy)
+                    raw=broker.observe(adapter,child,request_limits,deadline=deadline,before_io=authorize,runtime=proxy,cookie_header=cookie_header)
                 except (OSError,TimeoutError) as exc:
                     tls_reason=tls_failure_reason(exc)
                     tls_reasons.append(tls_reason)

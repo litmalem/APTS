@@ -94,6 +94,24 @@ class ExecutionAdapterService(ExecutionGatewayService):
         return response["record"]
 
     @staticmethod
+    def _wpt_auth_login(controls):
+        """WS3-B B2 authenticated-enumeration wiring point (fail-closed).
+
+        Returns an ``AuthLogin`` only when the sealed runtime policy declares a
+        login descriptor AND RoE permits credential usage. No such declaration
+        exists today, so this returns ``None`` and the collector runs exactly the
+        current unauthenticated plan. Activating it in production requires RoE to
+        declare the LAB login path + credential source -- an additive governance
+        change carrying its own contract version-bump and human sign-off; it is
+        never minted from code here."""
+        login = controls.get("web_profile_login")
+        if not isinstance(login, dict) or controls.get("credential_usage_allowed") is not True:
+            return None
+        from .web_profile_collection import AuthLogin
+        return AuthLogin(path_suffix=login["path_suffix"], body=login["body"],
+                         content_type=login.get("content_type", "application/x-www-form-urlencoded"))
+
+    @staticmethod
     def adapter_response(item, *, created=False):
         result = item["result"]
         return {"control_version": ADAPTER_CONTROL_VERSION, "created": created, "historical_record": not created,
@@ -190,7 +208,8 @@ class ExecutionAdapterService(ExecutionGatewayService):
                         self.broker.validate_profile_pin(request,self._current_context(envelope),adapter,pinned,url,child)
                     raw=collect_profile(self.broker,adapter,pinned,request["target"]["target_value"],controls["limits"],
                         controls["network_request_cost"],deadline=deadline,before_io=before_io,validate_child=validate_child,runtime=runtime,
-                        enumeration_context=(_wpt_enumeration_context(request) if adapter.operation=="WEB_PROFILE_ENUMERATION" else None))
+                        enumeration_context=(_wpt_enumeration_context(request) if adapter.operation=="WEB_PROFILE_ENUMERATION" else None),
+                        auth_login=(self._wpt_auth_login(controls) if adapter.operation=="WEB_PROFILE_ENUMERATION" else None))
                 else:
                     raw = self.broker.observe(adapter, pinned, controls["limits"], deadline=deadline,
                         before_io=before_io, authorization_header=lambda: header, **({"runtime": runtime} if runtime else {}))
