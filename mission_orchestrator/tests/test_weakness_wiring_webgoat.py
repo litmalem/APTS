@@ -24,15 +24,20 @@ _JUICE_RUN = {"output": {"technology_identifications": [{"technology": "Angular"
                          "enumerated_assets": []}}
 
 
-def test_registry_exposes_webgoat_seeds():
+def test_default_registry_is_generic_not_webgoat():
+    # WS2: the default weakness registry is the target-agnostic generic catalog.
+    # The per-target WebGoat pack is no longer the mechanism (kept for reference).
     seeds = weakness_seeds()
     ids = {s["knowledge_id"] for s in seeds}
-    assert {s["knowledge_id"] for s in WEBGOAT_WEAKNESS_SEEDS} <= ids
+    assert ids and all(i.startswith("weakness-generic-") for i in ids)
+    assert not ({s["knowledge_id"] for s in WEBGOAT_WEAKNESS_SEEDS} & ids)
     assert all(isinstance(s.get("match"), dict) and any(s["match"].values()) for s in seeds)
 
 
-def test_webgoat_run_yields_normalizable_weakness_items():
-    items = adapter.build_weakness_knowledge_items(_WEBGOAT_RUN, weakness_seeds(),
+def test_webgoat_reference_pack_still_yields_items_when_passed_explicitly():
+    # The reference pack remains usable when supplied directly (technology-gated,
+    # not surface-gated): WebGoat confirms "Java Servlet".
+    items = adapter.build_weakness_knowledge_items(_WEBGOAT_RUN, WEBGOAT_WEAKNESS_SEEDS,
                                                    with_attack_chain=False)
     assert items, "WebGoat (Java Servlet) must produce weakness knowledge_items"
     for item in items:
@@ -46,13 +51,13 @@ def test_webgoat_run_yields_normalizable_weakness_items():
 def test_non_java_target_stays_byte_identical():
     # Juice Shop confirms Angular/Express, not Java Servlet -> all WebGoat seeds
     # skipped -> no weakness item added -> analyze path unchanged for this target.
-    items = adapter.build_weakness_knowledge_items(_JUICE_RUN, weakness_seeds(),
+    items = adapter.build_weakness_knowledge_items(_JUICE_RUN, WEBGOAT_WEAKNESS_SEEDS,
                                                    with_attack_chain=False)
     assert items == []
 
 
 def test_weakness_items_are_deterministic():
-    a = adapter.build_weakness_knowledge_items(_WEBGOAT_RUN, weakness_seeds(), with_attack_chain=False)
-    b = adapter.build_weakness_knowledge_items(_WEBGOAT_RUN, weakness_seeds(), with_attack_chain=False)
+    a = adapter.build_weakness_knowledge_items(_WEBGOAT_RUN, WEBGOAT_WEAKNESS_SEEDS, with_attack_chain=False)
+    b = adapter.build_weakness_knowledge_items(_WEBGOAT_RUN, WEBGOAT_WEAKNESS_SEEDS, with_attack_chain=False)
     assert [x["content_sha256"] for x in a] == [x["content_sha256"] for x in b]
     assert [x["knowledge_id"] for x in a] == [x["knowledge_id"] for x in b]
