@@ -1,1 +1,11 @@
-{}
+{
+  "tests/test_cpe_enrichment_matching.py": true,
+  "tests/test_cti_source_registry.py::ConnectorRegistryTests::test_cwe_acquisition_is_bounded_to_configured_single_id": true,
+  "tests/test_mission_lineage_reconstruction_stage2_9_3.py::test_mission_lineage_http_probe_success_and_route_precedence": true,
+  "tests/test_mission_lineage_reconstruction_stage2_9_3.py::test_mission_lineage_http_probe_error_contract": true,
+  "tests/test_task_lineage_probe_stage2_9_2.py::test_task_lineage_probe_delegates_to_canonical_projection_and_returns_envelope": true,
+  "tests/test_task_lineage_probe_stage2_9_2.py::test_task_lineage_probe_decodes_task_id_once_before_projection": true,
+  "tests/test_wpt_verified_enrichment_bridge.py::test_persists_target_technologies_and_explicit_pipeline": true,
+  "tests/test_wpt_verified_enrichment_bridge.py::test_legacy_replay_reprocesses_only_identical_evidence_and_preserves_previous": true,
+  "tests/test_wpt_verified_enrichment_bridge.py::test_explicit_reprocessing_refreshes_current_result_and_keeps_evidence_digest": true
+}
