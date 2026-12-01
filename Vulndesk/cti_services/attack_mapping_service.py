@@ -8,6 +8,51 @@ from .common import clamp, evidence_ref, new_id, utcnow_iso
 from .db_adapter import DbAdapter, to_json
 from .service_registry import ServiceRegistry
 
+# MITRE ATT&CK Enterprise tactic taxonomy: STIX kill-chain phase shortname ->
+# (display name, ATT&CK tactic id). Deterministic, snapshot-pinned constant used to
+# backfill a null ``tactic_name`` from ``attack_kill_chain_phases`` (BRON TACTIC layer).
+# A shortname outside this table resolves to a derived display name with
+# ``tactic_id = None`` -- we never fabricate a TA#### identifier for an unknown phase.
+_ATTACK_TACTIC_BY_SHORTNAME = {
+    "reconnaissance": ("Reconnaissance", "TA0043"),
+    "resource-development": ("Resource Development", "TA0042"),
+    "initial-access": ("Initial Access", "TA0001"),
+    "execution": ("Execution", "TA0002"),
+    "persistence": ("Persistence", "TA0003"),
+    "privilege-escalation": ("Privilege Escalation", "TA0004"),
+    "defense-evasion": ("Defense Evasion", "TA0005"),
+    "credential-access": ("Credential Access", "TA0006"),
+    "discovery": ("Discovery", "TA0007"),
+    "lateral-movement": ("Lateral Movement", "TA0008"),
+    "collection": ("Collection", "TA0009"),
+    "command-and-control": ("Command and Control", "TA0011"),
+    "exfiltration": ("Exfiltration", "TA0010"),
+    "impact": ("Impact", "TA0040"),
+}
+# Reverse index for an already-populated display ``tactic_name`` -> (shortname, id).
+_ATTACK_TACTIC_BY_NAME = {
+    name.lower(): (short, tid) for short, (name, tid) in _ATTACK_TACTIC_BY_SHORTNAME.items()
+}
+
+
+def _resolve_tactic(value: Any) -> Optional[Dict[str, Any]]:
+    """Deterministically resolve a kill-chain phase shortname or a display tactic
+    name into ``{tactic_shortname, tactic_name, tactic_id}``. Unknown taxonomies get a
+    derived display name and ``tactic_id = None`` (never a fabricated TA#### id). Pure."""
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    key = raw.lower()
+    if key in _ATTACK_TACTIC_BY_SHORTNAME:
+        name, tid = _ATTACK_TACTIC_BY_SHORTNAME[key]
+        return {"tactic_shortname": key, "tactic_name": name, "tactic_id": tid}
+    if key in _ATTACK_TACTIC_BY_NAME:
+        short, tid = _ATTACK_TACTIC_BY_NAME[key]
+        return {"tactic_shortname": short, "tactic_name": _ATTACK_TACTIC_BY_SHORTNAME[short][0], "tactic_id": tid}
+    shortname = key.replace(" ", "-")
+    display = raw if (" " in raw or raw[:1].isupper()) else raw.replace("-", " ").title()
+    return {"tactic_shortname": shortname, "tactic_name": display, "tactic_id": None}
+
 
 class AttackMappingService:
     SERVICE_KEY = "attack_mapping_service"
@@ -36,6 +81,11 @@ class AttackMappingService:
             mappings.extend(self._map_by_keywords(candidate))
             mappings.extend(self._map_by_endpoint_heuristic(candidate, endpoint_context or {}))
             out = self._rank_and_dedupe([self._verify_mapping(candidate, self._complete_attack_metadata(m)) for m in mappings])
+            # Backfill the BRON TACTIC layer. Emit one mapping per tactic so a
+            # technique that belongs to several kill-chain phases projects a distinct
+            # TECHNIQUE->TACTIC edge for each (deterministic; runs after dedupe so
+            # per-tactic rows are not collapsed by technique-identity dedupe).
+            out = [row for mapping in out for row in self._backfill_tactics(mapping)]
             self.registry.update_status(self.SERVICE_KEY, "idle")
             return out
         except Exception as e:
@@ -307,6 +357,61 @@ class AttackMappingService:
             mapping["technique_name"] = mapping.get("technique_name") or mapping.get("attack_name")
         mapping["mapping_confidence"] = float(mapping.get("mapping_confidence") or mapping.get("confidence") or 0.5)
         return mapping
+
+    def _tactics_for_technique(self, stix_id: Optional[str], attack_id: Optional[str]) -> List[Dict[str, Any]]:
+        """Resolve the ATT&CK tactic(s) a technique belongs to from the (previously
+        unjoined) ``attack_kill_chain_phases`` table. Deterministic (stable ORDER BY);
+        fail-open: no kill-chain rows -> ``[]`` (caller keeps ``tactic_name`` null rather
+        than fabricating one). Scope/RoE is never consulted here."""
+        stix_id = str(stix_id or "").strip()
+        attack_id = str(attack_id or "").strip()
+        if (not stix_id and not attack_id) or not self.db.table_exists("attack_kill_chain_phases") \
+                or not self.db.table_exists("attack_patterns"):
+            return []
+        rows = self.db.fetch_all(
+            """
+            SELECT DISTINCT akp.phase_name
+            FROM attack_kill_chain_phases akp
+            JOIN attack_patterns ap ON ap.id = akp.attack_pattern_id
+            WHERE akp.kill_chain_name = 'mitre-attack'
+              AND (ap.stix_id = %(stix)s OR ap.attack_id = %(attack_id)s)
+            ORDER BY akp.phase_name
+            """,
+            {"stix": stix_id, "attack_id": attack_id},
+        )
+        tactics: List[Dict[str, Any]] = []
+        seen = set()
+        for row in rows:
+            resolved = _resolve_tactic(row.get("phase_name"))
+            if resolved and resolved["tactic_shortname"] not in seen:
+                seen.add(resolved["tactic_shortname"])
+                tactics.append(resolved)
+        return tactics
+
+    def _backfill_tactics(self, mapping: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Fill the BRON TACTIC layer for a completed mapping. If ``tactic_name`` is
+        already present, normalize it and attach its ``tactic_id``/``tactic_shortname``
+        in place. If it is null, expand into one mapping per kill-chain tactic; when no
+        kill-chain data resolves, return the mapping unchanged (honest fail-open)."""
+        existing = str(mapping.get("tactic_name") or "").strip()
+        if existing:
+            resolved = _resolve_tactic(existing)
+            if resolved:
+                mapping["tactic_name"] = resolved["tactic_name"]
+                mapping["tactic_id"] = mapping.get("tactic_id") or resolved["tactic_id"]
+                mapping["tactic_shortname"] = resolved["tactic_shortname"]
+            return [mapping]
+        tactics = self._tactics_for_technique(mapping.get("attack_pattern_stix_id"), mapping.get("attack_id"))
+        if not tactics:
+            return [mapping]
+        expanded: List[Dict[str, Any]] = []
+        for tactic in tactics:
+            row = dict(mapping)
+            row["tactic_name"] = tactic["tactic_name"]
+            row["tactic_id"] = tactic["tactic_id"]
+            row["tactic_shortname"] = tactic["tactic_shortname"]
+            expanded.append(row)
+        return expanded
 
     def _find_attack_pattern_by_attack_id(self, attack_id: str) -> Optional[Dict[str, Any]]:
         cols = self.db.columns("attack_patterns")
