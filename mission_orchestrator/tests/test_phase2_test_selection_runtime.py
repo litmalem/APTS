@@ -124,3 +124,41 @@ def test_route_parses_test_selection_endpoint():
     assert _route(path) == ("orch-9", "learning/test-selection")
     # The shorter learning route must not swallow it.
     assert _route("/api/pentest/agentic-orchestrations/orch-9/autonomy/learning") == ("orch-9", "learning")
+
+
+# ---- integration into the plan (recommended validation order) ---------------------------------
+
+from pentest_subsystem.orchestration import runtime_autonomy as RA
+
+
+class _Svc:
+    def __init__(self):
+        self.repository = object()
+
+
+def test_recommended_validation_order_integrates_rl_prioritization(monkeypatch):
+    rt = RA.AutonomyRuntime(_Svc())
+    advisory = {"next_validation": "hX", "ordering": "LEARNED_LINEAR_CONTEXTUAL_TEST_SELECTION_POLICY_V1",
+                "model_version": "tsel-lin-abc", "model_sha256": "deadbeef", "model_promoted": True,
+                "pending_count": 2, "advisory_prioritization": [{"hypothesis_id": "hX", "priority": 0.9}]}
+    monkeypatch.setattr(RL.LearningRuntime, "test_selection", lambda self, oid: advisory)
+    out = rt._recommended_validation_order("oid-1")
+    assert out["available"] is True
+    assert out["ordering"] == advisory["ordering"] and out["next_validation"] == "hX"
+    assert out["prioritization"] == advisory["advisory_prioritization"]
+    assert out["model_promoted"] is True
+    # Strictly a prioritisation heuristic: never executes/authorizes/widens.
+    assert out["advisory_only"] and out["executes"] is False
+    assert out["widens_allowlist"] is False and out["authorization_minted"] is False
+
+
+def test_recommended_validation_order_fails_open_without_breaking_the_plan(monkeypatch):
+    rt = RA.AutonomyRuntime(_Svc())
+
+    def boom(self, oid):
+        raise RA.RuntimeAutonomyError("no learning store")
+
+    monkeypatch.setattr(RL.LearningRuntime, "test_selection", boom)
+    out = rt._recommended_validation_order("oid-1")
+    assert out["available"] is False and out["reason"] == "RuntimeAutonomyError"
+    assert out["advisory_only"] and out["executes"] is False and out["authorization_minted"] is False
