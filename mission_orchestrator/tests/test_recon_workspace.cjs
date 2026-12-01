@@ -73,6 +73,38 @@ test('empty history clears stale result and disables export', async()=>{
  assert.match(ui.element('result-panel').innerHTML,/Belum ada hasil reconnaissance/);
 });
 
+test('scope jobs display receipt date and time and sort by receipt newest first', ()=>{
+ const ui=workspace();
+ ui.eval(`state.scopeStatus='loaded';state.historyStatus='loaded';
+  state.scopeTargets=[
+   {mission_id:'a-old',target:{target_value:'old.test'},received_at:'2026-12-01T12:00:00+07:00',created_at:'2026-12-03T00:00:00Z'},
+   {mission_id:'z-new',target:{target_value:'new.test'},received_at:'2026-12-01T06:00:00Z'},
+   {mission_id:'missing',target:{target_value:'missing.test'}},
+   {mission_id:'invalid',target:{target_value:'invalid.test'},received_at:'invalid'}
+  ];renderScopeList()`);
+ const html=ui.element('mission-scope-list').innerHTML;
+ assert.match(html,/Job diterima \(tanggal &amp; jam\)/);
+ assert.ok(html.indexOf('z-new')<html.indexOf('a-old'));
+ assert.ok(html.indexOf('a-old')<html.indexOf('missing'));
+ assert.ok(html.indexOf('a-old')<html.indexOf('invalid'));
+ assert.ok(html.includes(ui.eval("fmt('2026-12-01T12:00:00+07:00')")));
+ assert.ok(html.includes(ui.eval("fmt('2026-12-01T06:00:00Z')")));
+ assert.doesNotMatch(html,/Invalid Date/);
+});
+
+test('task and pending handoff receipt times fill missing scope timestamps', ()=>{
+ const ui=workspace();
+ ui.eval(`state.scopeStatus='loaded';state.historyStatus='loaded';
+  state.scopeTargets=[{mission_id:'task',target:{target_value:'task.test'}}];
+  state.pendingTasks=[{task_summary:{mission_id:'task',target:{target_value:'task.test'},stored_at:'2026-11-30T01:00:00Z'}}];
+  state.pendingHandoffs=[{mission_id:'handoff',scope:{target:{target_value:'handoff.test'}},received_at:'2026-12-01T01:00:00Z'}];
+  renderScopeList()`);
+ const html=ui.element('mission-scope-list').innerHTML;
+ assert.ok(html.indexOf('<strong>handoff')<html.indexOf('<strong>task'));
+ assert.ok(html.includes(ui.eval("fmt('2026-11-30T01:00:00Z')")));
+ assert.ok(html.includes(ui.eval("fmt('2026-12-01T01:00:00Z')")));
+});
+
 test('live Pentest serves the fix and its saved WPT result renders', {skip:!process.env.RECON_WORKSPACE_LIVE_URL}, async()=>{
  const base=process.env.RECON_WORKSPACE_LIVE_URL;
  const response=await fetch(base+'/api/pentest/reconnaissance-runs?limit=100');
