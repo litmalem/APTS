@@ -541,6 +541,8 @@
   "tests/test_phase2_test_selection_runtime.py::test_falls_back_to_bandit_baseline_without_promotable_data",
   "tests/test_phase2_test_selection_runtime.py::test_is_deterministic",
   "tests/test_phase2_test_selection_runtime.py::test_promoted_policy_prioritises_pending_validations_by_context",
+  "tests/test_phase2_test_selection_runtime.py::test_recommended_validation_order_fails_open_without_breaking_the_plan",
+  "tests/test_phase2_test_selection_runtime.py::test_recommended_validation_order_integrates_rl_prioritization",
   "tests/test_phase2_test_selection_runtime.py::test_route_parses_test_selection_endpoint",
   "tests/test_phase2_test_selection_runtime.py::test_single_mission_data_is_not_promotable_and_uses_baseline",
   "tests/test_phase2_test_selection_train.py::test_no_episodes_is_insufficient_data",
