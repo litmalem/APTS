@@ -61,14 +61,16 @@ def _contextual_episodes():
     return episodes
 
 
-def _runtime(monkeypatch, episodes):
+def _runtime(monkeypatch, model):
+    """Inference is frozen: test_selection loads a PINNED model. We inject it directly
+    (what the persisted store would return) and fold the context policy for features."""
     hyps = [_hyp("hgood", "good"), _hyp("hbad", "bad"), _hyp("hdone", "good")]
     lr = RL.LearningRuntime(_FakeService(_FakeRepo(hyps)))
     monkeypatch.setattr(RL, "ensure_learning_store", lambda repo: None)
     # Policy folded from the contextual episodes so "good"/"bad" sources have real stats.
     policy = T._policy_from_episodes(_contextual_episodes())
     monkeypatch.setattr(lr, "current_policy", lambda: policy)
-    monkeypatch.setattr(lr, "_all_selection_episodes", lambda: episodes)
+    monkeypatch.setattr(lr, "latest_test_selection_model", lambda: model)
     # "hdone" is already validated -> dropped from the pending candidate set.
     done_run = {"execution_run_id": "x1", "path_results": [
         {"outcome": "CONFIRMED", "technique": "probe", "finding": {"hypothesis_ids": ["hdone"]}}]}
@@ -79,11 +81,11 @@ def _runtime(monkeypatch, episodes):
 # ---- wiring behaviour -------------------------------------------------------------------------
 
 def test_promoted_policy_prioritises_pending_validations_by_context(monkeypatch):
-    lr = _runtime(monkeypatch, _contextual_episodes())
-    out = lr.test_selection("oid-1")
+    model = T.build_promoted_model(_contextual_episodes())
+    out = _runtime(monkeypatch, model).test_selection("oid-1")
     assert out["model_promoted"] is True
     assert out["ordering"] == "LEARNED_LINEAR_CONTEXTUAL_TEST_SELECTION_POLICY_V1"
-    assert out["promotion_decision"]["promotable"] is True
+    assert out["model_sha256"] == model["weights_sha256"]  # the pinned model drove the ranking
     # Pending only (validated "hdone" excluded) and never invents a candidate.
     ids = [r["hypothesis_id"] for r in out["advisory_prioritization"]]
     assert ids == ["hgood", "hbad"]  # good-source hypothesis prioritised over bad-source
@@ -93,34 +95,26 @@ def test_promoted_policy_prioritises_pending_validations_by_context(monkeypatch)
 
 
 def test_advisory_is_read_only_and_never_executes_or_widens(monkeypatch):
-    out = _runtime(monkeypatch, _contextual_episodes()).test_selection("oid-1")
+    out = _runtime(monkeypatch, T.build_promoted_model(_contextual_episodes())).test_selection("oid-1")
     assert out["advisory_only"] and out["read_only"]
     assert out["executes"] is False and out["widens_allowlist"] is False
     assert out["runtime_sampling"] is False and out["authorization_minted"] is False
 
 
 def test_is_deterministic(monkeypatch):
-    a = _runtime(monkeypatch, _contextual_episodes()).test_selection("oid-1")
-    b = _runtime(monkeypatch, _contextual_episodes()).test_selection("oid-1")
+    model = T.build_promoted_model(_contextual_episodes())
+    a = _runtime(monkeypatch, model).test_selection("oid-1")
+    b = _runtime(monkeypatch, model).test_selection("oid-1")
     assert a == b
 
 
-def test_falls_back_to_bandit_baseline_without_promotable_data(monkeypatch):
-    lr = _runtime(monkeypatch, [])  # no episodes -> no model
-    out = lr.test_selection("oid-1")
+def test_falls_back_to_bandit_baseline_without_a_pinned_model(monkeypatch):
+    # No trained model persisted -> the store returns the prior (baseline ordering).
+    out = _runtime(monkeypatch, T.prior_model()).test_selection("oid-1")
     assert out["model_promoted"] is False
     assert out["ordering"] == "BANDIT_VALIDATION_TECHNIQUE_POSTERIOR_MEAN_GREEDY"
-    assert out["promotion_decision"] is None
+    assert out["model_version"] == T.prior_model()["model_version"]
     assert {r["hypothesis_id"] for r in out["advisory_prioritization"]} == {"hgood", "hbad"}
-
-
-def test_single_mission_data_is_not_promotable_and_uses_baseline(monkeypatch):
-    # All episodes in one mission -> LOMO cannot run -> honest fallback to baseline.
-    one_mission = [e for e in _contextual_episodes() if e["mission_id"] == "m1"]
-    out = _runtime(monkeypatch, one_mission).test_selection("oid-1")
-    assert out["model_promoted"] is False
-    assert out["ordering"] == "BANDIT_VALIDATION_TECHNIQUE_POSTERIOR_MEAN_GREEDY"
-    assert any(r.startswith("insufficient_missions") for r in out["promotion_decision"]["not_promotable_reasons"])
 
 
 # ---- route wiring -----------------------------------------------------------------------------
