@@ -74,6 +74,47 @@ def test_no_episodes_is_insufficient_data(tmp_path, monkeypatch):
     assert lr.latest_test_selection_model()["status"] == "PRIOR_UNTRAINED"
 
 
+def test_coverage_reports_readiness_and_active_model(tmp_path, monkeypatch):
+    lr, _repo = _lr(tmp_path, "p2tsE")
+    monkeypatch.setattr(lr, "_all_selection_episodes", lambda: _contextual_episodes())
+    cov = lr.test_selection_coverage()
+    assert cov["mission_count"] == 3 and cov["episode_count"] == 72
+    assert cov["lomo_ready"] is True
+    # Nothing trained yet -> the active model is the honest prior.
+    assert cov["active_model"]["promoted"] is False and cov["active_model"]["status"] == "PRIOR_UNTRAINED"
+    lr.train_test_selection()
+    after = lr.test_selection_coverage()
+    assert after["active_model"]["promoted"] is True and after["active_model"]["status"] == "TRAINED"
+
+
+def test_coverage_not_ready_with_a_single_mission(tmp_path, monkeypatch):
+    lr, _repo = _lr(tmp_path, "p2tsF")
+    one_mission = [e for e in _contextual_episodes() if e["mission_id"] == "m1"]
+    monkeypatch.setattr(lr, "_all_selection_episodes", lambda: one_mission)
+    cov = lr.test_selection_coverage()
+    assert cov["mission_count"] == 1 and cov["lomo_ready"] is False
+
+
+def test_ingest_auto_trains_and_persists_when_data_is_ready(tmp_path, monkeypatch):
+    repo, _, _, oid, _ = _pipeline(tmp_path, "p2tsG")
+    lr = LearningRuntime(CrossAgentFeedbackService(repo))
+    monkeypatch.setattr(lr, "_verified_execution_runs", lambda o: [])
+    monkeypatch.setattr(lr, "_all_selection_episodes", lambda: _contextual_episodes())
+    out = lr.ingest(oid)
+    assert out["test_selection"]["status"] == "TRAINED" and out["test_selection"]["created"] is True
+    # The promoted model is now the active, pinned policy at runtime.
+    assert lr.latest_test_selection_model()["status"] == "TRAINED"
+
+
+def test_ingest_auto_train_is_insufficient_data_without_episodes(tmp_path, monkeypatch):
+    repo, _, _, oid, _ = _pipeline(tmp_path, "p2tsH")
+    lr = LearningRuntime(CrossAgentFeedbackService(repo))
+    monkeypatch.setattr(lr, "_verified_execution_runs", lambda o: [])
+    monkeypatch.setattr(lr, "_all_selection_episodes", lambda: [])
+    out = lr.ingest(oid)
+    assert out["test_selection"]["status"] == "INSUFFICIENT_DATA"  # ingest still succeeds
+
+
 def test_persisted_model_table_is_append_only(tmp_path, monkeypatch):
     lr, _repo = _lr(tmp_path, "p2tsD")
     monkeypatch.setattr(lr, "_all_selection_episodes", lambda: _contextual_episodes())
