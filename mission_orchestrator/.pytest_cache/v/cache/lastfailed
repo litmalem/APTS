@@ -214,5 +214,12 @@
   "tests/test_enumeration_workspace_delivery.py::test_recovers_stored_result_by_delivering_authorization_first": true,
   "tests/test_enumeration_workspace_delivery.py::test_empty_cti_does_not_generate_target_work": true,
   "tests/test_enumeration_workspace_delivery.py::test_http_workspace_has_no_required_ids_and_no_form": true,
-  "tests/test_planner_ignores_attack_chain.py::test_chain_free_paths_are_byte_identical": true
+  "tests/test_planner_ignores_attack_chain.py::test_chain_free_paths_are_byte_identical": true,
+  "tests/test_rl_simulation.py::test_repository_is_durable_idempotent_and_serializes_revisions": true,
+  "tests/test_rl_simulation.py::test_RL_SIMULATION_ACCEPTANCE_api_is_local_and_separate_from_mission_evidence": true,
+  "tests/test_rl_simulation.py::test_api_rejects_bad_inputs_before_creating_storage[start-body0-headers0-400]": true,
+  "tests/test_rl_simulation.py::test_api_rejects_bad_inputs_before_creating_storage[start-body1-headers1-403]": true,
+  "tests/test_rl_simulation.py::test_api_rejects_bad_inputs_before_creating_storage[advance-body2-headers2-400]": true,
+  "tests/test_rl_simulation.py::test_api_rejects_bad_inputs_before_creating_storage[advance-body3-headers3-400]": true,
+  "tests/test_rl_simulation.py::test_api_rejects_bad_inputs_before_creating_storage[stop-body4-headers4-400]": true
 }
