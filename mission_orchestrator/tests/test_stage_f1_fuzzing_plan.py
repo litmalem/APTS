@@ -94,5 +94,8 @@ def test_STAGE_F1_ACCEPTANCE_planner_never_calls_a_transport():
     # signature has no transport parameter and the module exposes none.)
     import inspect
     sig = inspect.signature(build_campaign_plan)
-    assert set(sig.parameters) == {"input_point", "weakness_family", "roe_budget"}
+    # The planner takes the input point, family, budget (+ the F4 `mutative` flag) — and no
+    # transport of any kind.
+    assert set(sig.parameters) == {"input_point", "weakness_family", "roe_budget", "mutative"}
+    assert not any("transport" in p for p in sig.parameters)
     assert not hasattr(eng, "transport") and not hasattr(eng, "_raw_transport")
