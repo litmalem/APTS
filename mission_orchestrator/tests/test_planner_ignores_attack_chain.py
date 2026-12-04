@@ -1,6 +1,14 @@
 """Stage 5.5 attack-chain provenance (#5): the planner carries the attack_chain as
 DESCRIPTIVE, NON-CAUSAL provenance only. It must never enter STRIPS
-preconditions/effects, and chain-free paths stay byte-identical (nodes/edges/stages).
+preconditions/effects.
+
+BRON v2 (commit "bron knowledge graph") superseded the earlier stage-5 contract in which
+a chain changed nothing the planner decided: a hypothesis that resolves a knowledge-graph
+chain now yields a taxonomy graph-route candidate (CPE->...->TACTIC, ``stage_sequence==[]``)
+that REPLACES the generic kill-chain stage template, while a chain-free hypothesis keeps
+the legacy stage template unchanged. The chain stays purely descriptive and never enters
+STRIPS. (Gate ``test_graph_candidates_replace_templates_and_round_trip_storage`` pins the
+graph-route shape; ``test_missing_graph_keeps_explicit_legacy_fallback`` pins the fallback.)
 """
 from __future__ import annotations
 
@@ -8,6 +16,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from pentest_subsystem.attack_path_planning import (
+    ATTACK_PATH_STAGE_SEQUENCE,
     build_candidate_attack_paths,
     verify_candidate_attack_path,
     verify_attack_path_planning_output,
@@ -79,21 +88,10 @@ def test_chain_is_descriptive_provenance_not_strips(tmp_path: Path):
             assert "attack_chain" not in str(node)
 
 
-def _skeleton(path):
-    """Id-independent planner skeleton: stages, node logic, edge relations, score.
-    Node ids and provenance refs depend on run/hypothesis ids (different per repo),
-    so they are excluded; everything the planner DECIDES is kept."""
-    return {
-        "stage_sequence": path["stage_sequence"],
-        "nodes": [{"sequence": n["sequence"], "stage": n["stage"], "state": n["state"],
-                   "description": n["description"], "required_evidence": n["required_evidence"],
-                   "execution_authorized": n["execution_authorized"]} for n in path["nodes"]],
-        "edge_relations": [e["relation"] for e in path["edges"]],
-        "planning_score": path["planning_score"],
-    }
-
-
-def test_chain_free_paths_are_byte_identical(tmp_path: Path):
+def test_chain_builds_graph_route_candidate_not_legacy_template(tmp_path: Path):
+    """BRON v2: a resolved attack_chain makes the planner emit a taxonomy graph-route
+    candidate that REPLACES the generic kill-chain stage template, while a chain-free
+    hypothesis keeps the legacy template. The chain stays descriptive, never STRIPS."""
     chained = _plan(tmp_path / "a", [_item_with_chain()])
     baseline = _plan(tmp_path / "b", [knowledge_item("planchain")])
 
@@ -101,11 +99,31 @@ def test_chain_free_paths_are_byte_identical(tmp_path: Path):
     bpaths = baseline["output"]["candidate_paths"]
     assert len(cpaths) == len(bpaths) == 1
     cpath, bpath = cpaths[0], bpaths[0]
-    # Adding the chain changes NOTHING the planner decides; only the additive
-    # descriptive summary is new.
-    assert _skeleton(cpath) == _skeleton(bpath)
+    assert verify_candidate_attack_path(cpath) and verify_candidate_attack_path(bpath)
+
+    # The chained hypothesis resolves the knowledge graph: the candidate is a taxonomy
+    # route (CPE->...->TACTIC) that replaces the generic stage template.
+    assert cpath["stage_sequence"] == []
+    assert cpath["selection_reason"] == "BOUNDED_CATALOG_TRAVERSAL_FROM_STAGE5_4_ENTRY"
+    assert [n["node_type"] for n in cpath["nodes"]] == ["CPE", "CVE", "CWE", "CAPEC", "TECHNIQUE", "TACTIC"]
+    assert all("sequence" not in n for n in cpath["nodes"])  # taxonomy node schema, not stage schema
+
+    # The chain-free hypothesis keeps the legacy kill-chain stage template UNCHANGED:
+    # adding a chain never degrades or rewrites the fallback behaviour.
+    assert bpath["stage_sequence"] == list(ATTACK_PATH_STAGE_SEQUENCE)
+    assert bpath["selection_reason"] == "LEGACY_FALLBACK_NO_REACHABLE_CATALOG_RELATIONS"
+    assert all({"sequence", "stage", "state"} <= set(n) for n in bpath["nodes"])
+    assert all("node_type" not in n for n in bpath["nodes"])  # stage schema, not taxonomy
+
+    # The chain is additive, descriptive provenance only: present on the chained path,
+    # absent on the baseline.
     assert "attack_techniques" in cpath and "attack_techniques" not in bpath
-    # Provenance evidence binding (the hypothesis knowledge) is unchanged except for
-    # the additive attack_chain field.
     assert "attack_chain" in cpath["provenance"]["knowledge"]
     assert "attack_chain" not in bpath["provenance"]["knowledge"]
+
+    # Non-causal invariant (the point of this file): neither the technique id nor the
+    # attack_chain ever leaks into STRIPS preconditions/effects, chained or not.
+    for run in (chained, baseline):
+        for action in run["output"]["symbolic_plan"]["problem"]["actions"]:
+            blob = str(action.get("preconditions")) + str(action.get("effects"))
+            assert "T1190" not in blob and "attack_chain" not in blob
