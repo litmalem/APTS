@@ -3,9 +3,16 @@ import argparse
 from pathlib import Path
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+ROOT = str(Path(__file__).resolve().parents[1])
+# Force the subsystem root to the FRONT of sys.path, ahead of this script's own
+# directory (run/). Otherwise a launcher file named like a package — e.g.
+# run/execution_subsystem.py vs the execution_subsystem package — shadows the
+# package and the import resolves to the launcher ("not a package"). A bare
+# `if root not in sys.path` guard is unsafe: when PYTHONPATH already lists the root
+# (further down the path), the insert is skipped and run/ stays in front.
+if ROOT in sys.path:
+    sys.path.remove(ROOT)
+sys.path.insert(0, ROOT)
 
 from execution_subsystem.apts_acceptance_api import serve
 from execution_subsystem.apts_acceptance_service import APTSAcceptanceService
