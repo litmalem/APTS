@@ -84,6 +84,11 @@ def test_fanout_pruning_is_deterministic_and_counted():
     attack_links = [l for l in block["links"] if l["to_type"] == "ATTACK"]
     assert len(attack_links) == TOPK_PER_LEVEL
     assert block["completeness"]["fanout_pruned"] == 2
+    # v2 (§13): the pruned edges are forwarded by id (from_id->to_id), sorted and
+    # deterministic, as prior-0 candidates for bron_agent_projection. The count equals
+    # the length of the ref list, and the kept+pruned ids partition the 10 edges.
+    assert block["completeness"]["fanout_pruned_refs"] == ["CAPEC-208->T1908", "CAPEC-209->T1909"]
+    assert block["completeness"]["fanout_pruned"] == len(block["completeness"]["fanout_pruned_refs"])
     # Stable selection: strongest-then-id order keeps the lexicographically first ids.
     kept_ids = sorted(l["to_id"] for l in attack_links)
     assert kept_ids == [f"T19{i:02d}" for i in range(TOPK_PER_LEVEL)]
@@ -152,7 +157,8 @@ def test_fetch_shapes_vulndesk_responses(monkeypatch):
             {"cve_id": "CVE-2021-1234", "cwe_id": "CWE-639", "cwe_name": "Authorization Bypass"}]},
         "/api/pentest/map-attack": {"status": "completed", "attack_context": [
             {"attack_id": "T1190", "tactic_name": "Initial Access", "capec_id": "CAPEC-122",
-             "cwe_id": "CWE-639", "mapping_level": "capec_to_attack", "mapping_source": "capec", "confidence": 0.8}]},
+             "cwe_id": "CWE-639", "mapping_level": "capec_to_attack", "mapping_source": "capec",
+             "verification_state": "VERIFIED", "confidence": 0.8}]},
     }
     raw = cac.fetch_attack_chain(cve="CVE-2021-1234", cpe="cpe:2.3:a:v:p:1.0:*",
                                  opener=_fake_opener(routes))
@@ -160,7 +166,11 @@ def test_fetch_shapes_vulndesk_responses(monkeypatch):
     block = normalize_attack_chain(raw, entry="CPE")
     assert verify_attack_chain(block)
     assert block["completeness"]["reached_attack"] is True
+    assert block["completeness"]["fanout_pruned_refs"] == []  # nothing pruned here
     assert {l["to_type"] for l in block["links"]} >= {"CVE", "CWE", "CAPEC", "ATTACK"}
+    # v2 (§13): the VulnDesk verification_state rides through as the ATT&CK edge mapping_status.
+    attack_links = [l for l in block["links"] if l["to_type"] == "ATTACK"]
+    assert attack_links and all(l["mapping_status"] == "VERIFIED" for l in attack_links)
 
 
 def test_fetch_fail_open_returns_none(monkeypatch):
@@ -171,3 +181,35 @@ def test_fetch_fail_open_returns_none(monkeypatch):
 
     assert cac.fetch_attack_chain(cve="CVE-2021-1234", opener=boom) is None
     assert cac.fetch_attack_chain(cve=None, opener=boom) is None
+
+
+# ---- v2 additive fields (CTI M5, §13 items 2+3) ------------------------------------------------
+
+def test_v2_mapping_status_enum_filter_and_schema_version():
+    assert ATTACK_CHAIN_SCHEMA_VERSION.endswith("-v2")
+    raw = _raw_full()
+    raw["links"][-1]["mapping_status"] = "verified"     # recognized, case-normalized -> kept
+    raw["links"][1]["mapping_status"] = "NOT_A_STATUS"  # out-of-enum -> dropped (fail-open)
+    block = normalize_attack_chain(raw, entry="CPE")
+    assert verify_attack_chain(block)
+    attack = [l for l in block["links"] if l["to_type"] == "ATTACK"][0]
+    assert attack["mapping_status"] == "VERIFIED"
+    cwe = [l for l in block["links"] if l["to_type"] == "CWE"][0]
+    assert "mapping_status" not in cwe
+
+
+def test_v1_legacy_block_still_verifies():
+    from pentest_subsystem.boundary_contract import sha256_hex
+    from pentest_subsystem.cti_attack_chain import (
+        ATTACK_CHAIN_HASH_DOMAIN, ATTACK_CHAIN_SCHEMA_VERSION_V1)
+    v2 = normalize_attack_chain(_raw_full(), entry="CPE")
+    # Reconstruct a v1-shaped core (no v2-only fields) and seal it under the stable domain;
+    # already-stored v1 blocks must stay verifiable after the bump.
+    core = {k: v for k, v in v2.items() if k != "integrity"}
+    core["schema_version"] = ATTACK_CHAIN_SCHEMA_VERSION_V1
+    core["completeness"] = {k: v for k, v in core["completeness"].items() if k != "fanout_pruned_refs"}
+    for link in core["links"]:
+        link.pop("mapping_status", None)
+    v1 = {**core, "integrity": {"canonical_sha256": sha256_hex(
+        {"hash_domain": ATTACK_CHAIN_HASH_DOMAIN, "core": core})}}
+    assert verify_attack_chain(v1)
