@@ -235,10 +235,5 @@
   "tests/test_stage6_7_vep_construction_integrity.py::test_vep_reads_reverify_original_artifact_bytes[content_sha256]": true,
   "tests/test_stage6_7_vep_construction_integrity.py::test_vep_reads_reverify_original_artifact_bytes[record_sha256]": true,
   "tests/test_stage6_7_vep_construction_integrity.py::test_http_construct_read_verify_export_and_health": true,
-  "tests/test_stage6_8_cleanup_rollback_post_action_verification.py::test_http_post_read_verify_export_and_cache_headers": true,
-  "tests/test_exploitation_online_first.py::test_STAGE_7_OL_FIRST_ACCEPTANCE_executable_plan_runs_online_first": true,
-  "tests/test_exploitation_online_first.py::test_STAGE_7_OL_FIRST_ACCEPTANCE_deferred_plan_falls_back_to_stage6": true,
-  "tests/test_exploitation_online_first.py::test_STAGE_7_OL_FIRST_ACCEPTANCE_fuzzing_without_l3_blocks_and_falls_back": true,
-  "tests/test_exploitation_online_first.py::test_STAGE_7_OL_FIRST_ACCEPTANCE_insufficient_level_routes_to_review": true,
-  "tests/test_exploitation_online_first.py::test_STAGE_7_OL_FIRST_ACCEPTANCE_envelope_resolver_is_fail_closed": true
+  "tests/test_stage6_8_cleanup_rollback_post_action_verification.py::test_http_post_read_verify_export_and_cache_headers": true
 }
