@@ -42,6 +42,12 @@ ADAPTERS = (
     ToolAdapter("web.profile-enumeration.v1", "WEB_PROFILE", "WEB_PROFILE_ENUMERATION",
                 "web_surface_enumeration", "TARGET_RECON", "BOUNDED_WEB_SURFACE_ENUMERATION",
                 ("URL",), 80, False),
+    # WS-DISC: bounded surface discovery (robots/sitemap/security.txt + SPA baseline +
+    # ≤4 same-origin scripts in round 1; ≤24 static GET verifications in round 2).
+    # Additive, GET-only, redirect-deny, same action class (TARGET_RECON) as enumeration.
+    ToolAdapter("web.profile-discovery.v1", "WEB_PROFILE", "WEB_PROFILE_DISCOVERY",
+                "web_surface_discovery", "TARGET_RECON", "BOUNDED_WEB_SURFACE_DISCOVERY",
+                ("URL",), 80, False),
 )
 
 # Both profiles execute only through the fixed Stage 6 broker and parser worker.
@@ -99,6 +105,43 @@ WPT_CAPABILITY_PROFILES = (
         "required_evidence": ["sealed_stage6_evidence", "target_binding", "mission_task_binding",
                               "action_capability_binding", "execution_id", "result_sha256"],
     },
+    {
+        "profile_id": "wpt.bounded-surface-discovery.v1",
+        "execution_status": "EXECUTABLE",
+        "action": {"action_class": "TARGET_RECON", "capability_id": "web_surface_discovery",
+                   "technique": "BOUNDED_WEB_SURFACE_DISCOVERY"},
+        "adapter_id": "web.profile-discovery.v1",
+        "request_schema": {
+            "type": "object", "additionalProperties": False,
+            "required": ["target", "profile", "round"],
+            "properties": {"target": {"type": "string", "maxLength": 2048},
+                           "profile": {"const": "discovery"},
+                           "round": {"type": "integer", "enum": [1, 2]}},
+        },
+        "result_schema": {
+            "type": "object", "required": ["schema_version", "target", "mode", "round",
+                                             "client_routes", "server_endpoints", "scan_metrics"],
+            "properties": {"schema_version": {"const": "web-surface-discovery-v1"},
+                           "target": {"type": "string"}, "mode": {"const": "discovery"},
+                           "round": {"type": "integer", "enum": [1, 2]},
+                           "client_routes": {"type": "array"}, "server_endpoints": {"type": "array"},
+                           "baseline": {"type": "object"}, "sources": {"type": "array"},
+                           "dropped": {"type": "array"},
+                           "scan_metrics": {"type": "object", "required": ["scan_status", "requests_planned",
+                               "requests_performed", "request_budget"]}},
+        },
+        # Server-owned bounded limits. D1: 3 well-known + <=4 scripts + 1 SPA baseline;
+        # D2: <=24 static verification GETs. Per-request byte caps come from the plan
+        # (2 MiB for scripts, 64 KiB for text/HTML); the broker enforces both the
+        # per-request cap and the per-profile total.
+        "limits": {"max_requests": 24, "max_response_bytes": 2097152, "max_total_bytes": 8388608,
+                   "max_concurrency": 1, "timeout_seconds": 45, "redirects": "DENY",
+                   "round_1": {"max_requests": 8, "max_response_bytes_script": 2097152,
+                               "max_response_bytes_text": 65536},
+                   "round_2": {"max_requests": 24, "max_response_bytes": 65536}},
+        "required_evidence": ["sealed_stage6_evidence", "target_binding", "mission_task_binding",
+                              "action_capability_binding", "execution_id", "result_sha256"],
+    },
 )
 
 
@@ -118,7 +161,8 @@ def registry_sha256():
 
 def legacy_adapter_definitions():
     """Historical Stage 6.4 contract; additive adapters never rewrite its hash."""
-    return [a.definition() for a in ADAPTERS if a.operation != 'WEB_PROFILE_ENUMERATION']
+    return [a.definition() for a in ADAPTERS
+            if a.operation not in ('WEB_PROFILE_ENUMERATION', 'WEB_PROFILE_DISCOVERY')]
 
 
 def legacy_registry_sha256():

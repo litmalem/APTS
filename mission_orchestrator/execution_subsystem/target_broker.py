@@ -275,13 +275,13 @@ class TargetBroker:
                 if adapter.operation == "TCP_CONNECT":
                     data = b""
                 else:
-                    if adapter.operation in {"HTTP_HEAD", "WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION"}:
+                    if adapter.operation in {"HTTP_HEAD", "WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION", "WEB_PROFILE_DISCOVERY"}:
                         host = "[" + pinned.host + "]" if ":" in pinned.host else pinned.host
                         if request_body is not None:
                             # WS3-B B2: one fixed bounded login POST to the RoE-declared path.
                             method = "POST"
                         else:
-                            method = "GET" if adapter.operation in {"WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION"} else "HEAD"
+                            method = "GET" if adapter.operation in {"WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION", "WEB_PROFILE_DISCOVERY"} else "HEAD"
                         # Fingerprinting uses exactly one GET to the authorized target path.
                         # Redirects are returned as metadata and are never followed.
                         header = ""

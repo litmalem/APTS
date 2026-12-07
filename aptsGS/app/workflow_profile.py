@@ -27,6 +27,9 @@ SAFE_RECON_TECHNIQUES = (
     "TCP_BANNER_READ",
     "WEB_TECHNOLOGY_FINGERPRINT",
     "BOUNDED_WEB_SURFACE_ENUMERATION",
+    # WS-DISC: bounded surface discovery is the same action class (TARGET_RECON),
+    # LOW-risk, GET-only, redirect-deny and non-state-changing as enumeration.
+    "BOUNDED_WEB_SURFACE_DISCOVERY",
 )
 SAFE_VALIDATION_TECHNIQUES = (
     "HTTP_HEADER_INSPECTION",
@@ -39,6 +42,7 @@ SAFE_VALIDATION_TECHNIQUES = (
 WPT_RECON_TECHNIQUES = (
     "WEB_TECHNOLOGY_FINGERPRINT",
     "BOUNDED_WEB_SURFACE_ENUMERATION",
+    "BOUNDED_WEB_SURFACE_DISCOVERY",
 )
 # Shared Mission/task network-request budget for the recon tier. It must cover one
 # fingerprinting pass plus one bounded enumeration pass within the same task.

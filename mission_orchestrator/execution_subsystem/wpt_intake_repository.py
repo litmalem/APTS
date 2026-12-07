@@ -329,6 +329,16 @@ class WPTIntakeRepository:
                                 (mission_id, task_id, limit)).fetchall()
         return [self._row(row) for row in rows]
 
+    def list_for_mission(self, mission_id: str, limit: int = 500) -> list[dict[str, Any]]:
+        """Read-only listing of every governed intake for a mission (all tasks)."""
+        if type(limit) is not int or not 1 <= limit <= 2000:
+            raise ValueError("limit must be an integer between 1 and 2000")
+        self.initialize()
+        with closing(self._connect()) as conn:
+            rows = conn.execute("SELECT * FROM wpt_governed_intakes WHERE mission_id=? ORDER BY stored_at,intake_id LIMIT ?",
+                                (mission_id, limit)).fetchall()
+        return [self._row(row) for row in rows]
+
     @staticmethod
     def _result_row(row: sqlite3.Row) -> dict[str, Any]:
         try:

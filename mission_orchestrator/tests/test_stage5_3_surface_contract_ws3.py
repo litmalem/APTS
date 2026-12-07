@@ -49,7 +49,8 @@ def _obs(kind, attributes, oid="o1", confidence=0.8):
 
 
 def test_schema_version_is_bumped():
-    assert ENUMERATION_OUTPUT_SCHEMA_VERSION == "apts-stage5.3-enumeration-output-v2"
+    # WS-DISC bumped v2 -> v3 (additive client_routes / spa_fallback_candidates).
+    assert ENUMERATION_OUTPUT_SCHEMA_VERSION == "apts-stage5.3-enumeration-output-v3"
 
 
 def test_project_surface_contract_is_deterministic_projection():

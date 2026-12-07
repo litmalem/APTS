@@ -182,6 +182,14 @@ class ResourceSandbox:
             expected = 'enumeration' if operation == 'WEB_PROFILE_ENUMERATION' else 'fingerprinting'
             if value.get('mode') != expected:
                 raise ExecutionSourceRejected("WEB_PROFILE_OPERATION_MISMATCH")
+        elif operation == "WEB_PROFILE_DISCOVERY":
+            from adapters.surface_discovery_contract import validate_discovery
+            try:
+                validate_discovery(value)
+            except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                raise ExecutionSourceRejected("INVALID_WEB_SURFACE_DISCOVERY_RESULT") from exc
+            if value.get("mode") != "discovery":
+                raise ExecutionSourceRejected("WEB_PROFILE_OPERATION_MISMATCH")
         return value
 
     def interrupt(self):

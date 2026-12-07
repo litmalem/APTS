@@ -210,14 +210,24 @@ class ExecutionAdapterService(ExecutionGatewayService):
                         controls["network_request_cost"],deadline=deadline,before_io=before_io,validate_child=validate_child,runtime=runtime,
                         enumeration_context=(_wpt_enumeration_context(request) if adapter.operation=="WEB_PROFILE_ENUMERATION" else None),
                         auth_login=(self._wpt_auth_login(controls) if adapter.operation=="WEB_PROFILE_ENUMERATION" else None))
+                elif adapter.operation == "WEB_PROFILE_DISCOVERY" and controls.get("web_profile_version")==2:
+                    from .web_profile_collection import collect_discovery
+                    from .adapter_policy import _wpt_discovery_binding
+                    binding=_wpt_discovery_binding(request)
+                    def validate_child(url,child):
+                        self.broker.validate_profile_pin(request,self._current_context(envelope),adapter,pinned,url,child)
+                    raw=collect_discovery(self.broker,adapter,pinned,request["target"]["target_value"],controls["limits"],
+                        controls["network_request_cost"],round_no=binding["round"],discovery_context=binding["discovery_context"],
+                        round1_result=binding.get("round1_result"),deadline=deadline,before_io=before_io,
+                        validate_child=validate_child,runtime=runtime)
                 else:
                     raw = self.broker.observe(adapter, pinned, controls["limits"], deadline=deadline,
                         before_io=before_io, authorization_header=lambda: header, **({"runtime": runtime} if runtime else {}))
-                if adapter.operation in {"WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION"}:
+                if adapter.operation in {"WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION", "WEB_PROFILE_DISCOVERY"}:
                     raw = {**raw, "target": request["target"]["target_value"]}
                     collection_raw = raw
                 observation = worker.parse(adapter.operation, raw, deadline=deadline)
-                if adapter.operation in {"WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION"} and observation["target"] != request["target"]["target_value"]:
+                if adapter.operation in {"WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION", "WEB_PROFILE_DISCOVERY"} and observation["target"] != request["target"]["target_value"]:
                     raise ExecutionSourceRejected("WEB_FINGERPRINT_TARGET_BINDING_MISMATCH")
                 status = "SUCCEEDED"
         except TimeoutError:

@@ -188,3 +188,66 @@ def collect_profile(broker,adapter,pinned,target,limits,budget,*,deadline,before
     finally:
         if runtime and capture.last is not None:
             runtime.evidence_capture.observe_target(capture.combined(),complete=complete and capture.complete)
+
+
+def collect_discovery(broker,adapter,pinned,target,limits,budget,*,round_no,discovery_context,
+                      deadline,before_io,validate_child,runtime=None,round1_result=None):
+    """WS-DISC bounded surface discovery collection (GET-only, redirect-deny).
+
+    Builds the request plan as a pure function of the sealed discovery context (and,
+    for round 2, the sealed round-1 result), then issues one bounded GET per planned
+    item through the same Stage 6 broker. Per-request byte caps come from the plan
+    (2 MiB for scripts, 64 KiB for text); the aggregate is bounded by ``limits`` and
+    ``budget``. Unlike enumeration/fingerprinting there may be more than six frames
+    (round 2 verifies up to 24 endpoints); the 6-frame limit of
+    ``bounded_profile.parse_batch`` is a separate path and is untouched. Redirects are
+    never followed; the status is recorded and classified by the parser."""
+    from adapters.surface_discovery_engine import plan_discovery_requests
+    capture=BatchCapture();proxy=RuntimeProxy(runtime,capture) if runtime else None
+    plan=plan_discovery_requests(target,round_no,discovery_context,round1_result)
+    frames=[];errors=[];tls_reasons=[];requests=0;remaining=limits['max_network_bytes'];last_start=None;complete=False
+    try:
+        for probe,item in enumerate(plan):
+            if requests>=budget or remaining<1024:
+                errors.append({'probe':probe,'error_code':'BUDGET_EXHAUSTED'});break
+            url=item['url'];path=item.get('path') or urlsplit(url).path or '/'
+            child=replace(pinned,path=urlsplit(url).path or '/')
+            if last_start is not None:
+                wait=limits['rate_window_seconds']/limits['rate_requests']-(time.monotonic()-last_start)
+                while wait>0:
+                    if runtime:runtime.check()
+                    if time.monotonic()+wait>=deadline:raise TimeoutError('discovery deadline')
+                    time.sleep(min(.05,wait))
+                    wait=limits['rate_window_seconds']/limits['rate_requests']-(time.monotonic()-last_start)
+            def authorize(u=url,c=child):
+                fresh=before_io();validate_child(u,c);return fresh
+            per_request=min(remaining,int(item.get('max_response_bytes') or 65536)+4096)
+            request_limits={**limits,'max_network_bytes':per_request}
+            requests+=1;last_start=time.monotonic()
+            try:
+                raw=broker.observe(adapter,child,request_limits,deadline=deadline,before_io=authorize,runtime=proxy)
+            except (OSError,TimeoutError) as exc:
+                tls_reason=tls_failure_reason(exc);tls_reasons.append(tls_reason)
+                logging.getLogger(__name__).warning('WPT discovery connection failed probe=%s reason=%s tls=%s',
+                                                     probe,type(exc).__name__,tls_reason)
+                errors.append({'probe':probe,'error_code':'CONNECTION_FAILED'});continue
+            if not runtime:capture.observe_target(raw,complete=True)
+            data=base64.b64decode(raw['response_b64'],validate=True)
+            remaining-=len(data)+len(child.path.encode('ascii'))+len(child.host)+512
+            frames.append({'offset':sum(map(len,capture.parts[:-1])),'length':len(data),'probe':probe,
+                'url':url,'path':path,'purpose':item['purpose'],
+                'redirect_count':0,'redirect_blocked':False,'truncated':raw['byte_limit_reached']})
+        complete=True
+        if not frames:
+            if tls_reasons and len(set(tls_reasons))==1 and tls_reasons[0]:
+                raise ExecutionSourceRejected(tls_reasons[0])
+            raise ExecutionSourceRejected('WEB_PROFILE_NO_RESPONSE')
+        observation={**capture.combined(),'target':target,'mode':'discovery','round':round_no,
+            'discovery_context':discovery_context,'frames':frames,'collection_errors':errors,
+            'requests_performed':requests,'request_budget':budget}
+        if round_no==2 and round1_result is not None:
+            observation['round1_result']=round1_result
+        return observation
+    finally:
+        if runtime and capture.last is not None:
+            runtime.evidence_capture.observe_target(capture.combined(),complete=complete and capture.complete)

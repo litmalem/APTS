@@ -85,7 +85,8 @@ def db():
     intake_columns = {row['name'] for row in conn.execute('PRAGMA table_info(governed_intakes)')}
     for name, declaration in (('recon_target_key','TEXT'), ('recon_target_sha256','TEXT'),
                               ('recon_target_status','TEXT'), ('target_is_observed','INTEGER'),
-                              ('waiting_reason_code','TEXT'), ('enumeration_context_json','TEXT')):
+                              ('waiting_reason_code','TEXT'), ('enumeration_context_json','TEXT'),
+                              ('discovery_round','INTEGER')):
         if name not in intake_columns:
             conn.execute(f'ALTER TABLE governed_intakes ADD COLUMN {name} {declaration}')
     return conn
@@ -366,6 +367,32 @@ def stage6_job_id(intake_id):
     return 'wpt-' + hashlib.sha256(intake_id.encode('utf-8')).hexdigest()[:32]
 
 
+def _discovery_result_has_raw(value):
+    """True if a surface-discovery result carries any raw body/cookie/token/credential.
+
+    A ``*_sha256`` key is a digest reference (never raw content) and is exempt from
+    the body/raw substring rule; everything else keeps the strict marker check.
+    """
+    forbidden={'body','body_html','raw','raw_body','raw_content','html','html_content',
+               'response_body','response_headers','response_b64','headers','cookie','cookies',
+               'set_cookie','cookie_value','authorization','authorization_header','access_token',
+               'refresh_token','token','password','secret','credential'}
+    if isinstance(value,dict):
+        for key,item in value.items():
+            norm=str(key).lower().replace('-','_')
+            if norm.endswith('_sha256'):
+                if _discovery_result_has_raw(item):return True
+                continue
+            if (norm in forbidden
+                    or any(marker in norm for marker in ('raw','body','cookie','authorization','token','credential','secret'))
+                    or _discovery_result_has_raw(item)):
+                return True
+        return False
+    if isinstance(value,list):
+        return any(_discovery_result_has_raw(item) for item in value)
+    return False
+
+
 def contains_forbidden_result_fields(value):
     if isinstance(value,dict) and value.get('schema_version') in ('web-technology-observation-v4','web-technology-observation-v5'):
         from adapters.profile_contract import validate_profile
@@ -374,6 +401,11 @@ def contains_forbidden_result_fields(value):
             validate_profile({k:v for k,v in value.items() if k not in envelope})
             return contains_forbidden_result_fields({k:v for k,v in value.items() if k in envelope})
         except (ValueError,TypeError,KeyError,AttributeError):return True
+    if isinstance(value,dict) and value.get('schema_version')=='web-surface-discovery-v1':
+        # The surface-discovery result is a closed, body-free document that carries
+        # only *_sha256 digests (e.g. baseline.body_sha256), never raw content; the
+        # digest-aware check below permits those while still rejecting raw material.
+        return _discovery_result_has_raw(value)
     forbidden={'body','body_html','raw','raw_body','raw_content','html','html_content','response_body','response_headers','response_b64','headers','cookie','cookies','set_cookie','cookie_value','authorization','authorization_header','access_token','refresh_token','token','password','secret','credential'}
     if isinstance(value,dict):
         return any((str(key).lower().replace('-','_') in forbidden
@@ -610,19 +642,29 @@ class Handler(BaseHTTPRequestHandler):
                     fields = base_fields | provenance_fields | {'task_materialized'}
                     if 'waiting_reason_code' in data:
                         fields.add('waiting_reason_code')
+                elif version == 'apts-wpt-governed-intake-v5':
+                    fields = base_fields | {'discovery_round'}
                 else:
                     fields = base_fields
                 if set(data) != fields or version not in (
                         'apts-wpt-governed-intake-v1', 'apts-wpt-governed-intake-v2',
-                        'apts-wpt-recon-prequeue-v1', 'apts-wpt-governed-intake-v3', 'apts-wpt-governed-intake-v4'):
+                        'apts-wpt-recon-prequeue-v1', 'apts-wpt-governed-intake-v3',
+                        'apts-wpt-governed-intake-v4', 'apts-wpt-governed-intake-v5'):
                     raise ValueError('Payload intake governed tidak sesuai kontrak.')
                 if (not str(data['intake_id']).startswith('wptreq-')
                         or not str(data['idempotency_key']).startswith('idem-')
                         or not str(data['mission_id']).startswith('mission-gmo-')
                         or not str(data['task_id']).startswith('ptask-')):
                     raise ValueError('Identitas Mission/task/intake tidak valid.')
-                if data['profile'] not in ('fingerprinting','enumeration'):
+                if data['profile'] not in ('fingerprinting','enumeration','discovery'):
                     raise ValueError('Profil WPT tidak didukung.')
+                discovery_round = None
+                if version == 'apts-wpt-governed-intake-v5':
+                    if data['profile'] != 'discovery':
+                        raise ValueError('Surface-discovery follow-up profile must be discovery')
+                    discovery_round = data['discovery_round']
+                    if discovery_round not in (1, 2):
+                        raise ValueError('discovery_round must be 1 or 2')
                 enumeration_context_json = None
                 if version in ('apts-wpt-governed-intake-v3','apts-wpt-governed-intake-v4'):
                     from enumeration_context import normalize_context
@@ -697,6 +739,9 @@ class Handler(BaseHTTPRequestHandler):
                         if enumeration_context_json is not None:
                             c.execute('UPDATE governed_intakes SET enumeration_context_json=? WHERE intake_id=?',
                                       (enumeration_context_json,data['intake_id']))
+                        if discovery_round is not None:
+                            c.execute('UPDATE governed_intakes SET discovery_round=? WHERE intake_id=?',
+                                      (discovery_round,data['intake_id']))
                         if waiting_reason:
                             c.execute('UPDATE governed_intakes SET waiting_reason_code=? WHERE intake_id=?',
                                       (waiting_reason, data['intake_id']))
@@ -737,7 +782,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(target,str): raise ValueError('target harus URL string canonical.')
                 target=safe_target(target)
                 profile=data.get('profile')
-                if profile not in ('fingerprinting','enumeration'): raise ValueError('profile WPT tidak didukung.')
+                if profile not in ('fingerprinting','enumeration','discovery'): raise ValueError('profile WPT tidak didukung.')
                 with connection() as c:
                     intake=c.execute('SELECT * FROM governed_intakes WHERE intake_id=?',(intake_id,)).fetchone()
                     if not intake: return self._send(404, {'error':'Intake WPT tidak ditemukan.'})

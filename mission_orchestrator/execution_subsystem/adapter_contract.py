@@ -95,7 +95,7 @@ def verify_adapter_claim(value):
             return False
         if value["status"] == "RESERVED":
             adapter = select_adapter(auth["evaluation"]["execution_request"])
-            if adapter.operation == 'WEB_PROFILE_ENUMERATION' and value['registry_sha256'] != registry_sha256():
+            if adapter.operation in ('WEB_PROFILE_ENUMERATION', 'WEB_PROFILE_DISCOVERY') and value['registry_sha256'] != registry_sha256():
                 return False
             return value["controls"] == compile_runtime_policy(auth, adapter, parse_time(value["reserved_at"], "reserved_at"), bounded_web=value["controls"].get("web_profile_version")==2,
                 separate_network_budget='network_request_budget' in value['controls'])
@@ -117,7 +117,10 @@ def verify_adapter_result(value):
 
 
 def legacy_wpt_capability_profiles():
-    profiles=wpt_capability_profile_definitions()
+    # Only the two historical profiles seal into the frozen Stage 6.4 contract hash;
+    # the additive discovery profile is excluded so that hash never changes (WS-DISC).
+    profiles=[p for p in wpt_capability_profile_definitions()
+              if p["profile_id"] in ("wpt.fingerprinting.v1","wpt.bounded-enumeration.v1")]
     profiles[0]["result_schema"]["properties"]["schema_version"]={"const":"web-technology-observation-v3"}
     profiles[0]["limits"]={"max_requests":1,"max_response_bytes":16384,"max_concurrency":1,"timeout_seconds":5,"redirects":"DENY"}
     profiles[1]['execution_status']='REGISTERED_NOT_EXECUTABLE'

@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from adapters.bounded_profile import parse_batch
+from adapters.surface_discovery_engine import parse_discovery_batch
 
 
 def emit(value):
@@ -83,12 +84,15 @@ def main():
     if not raw or len(raw) > max_input:
         return 4
     item = json.loads(raw)
-    if set(item) != {"operation", "observation"} or item["operation"] not in {"HTTP_HEAD", "TCP_CONNECT", "TCP_BANNER", "WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION"}:
+    if set(item) != {"operation", "observation"} or item["operation"] not in {"HTTP_HEAD", "TCP_CONNECT", "TCP_BANNER", "WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION", "WEB_PROFILE_DISCOVERY"}:
         return 5
     observation = item["observation"]
     data = base64.b64decode(observation["response_b64"], validate=True)
     if len(data) > setup["limits"]["max_network_bytes"] or hashlib.sha256(data).hexdigest() != observation["response_sha256"]:
         return 6
+    if item["operation"] == "WEB_PROFILE_DISCOVERY" and "frames" in observation:
+        emit({"result":parse_discovery_batch(observation,data),"backend":backend})
+        return 0
     if item["operation"] in {"WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION"} and "frames" in observation:
         emit({"result":parse_batch(observation,data),"backend":backend})
         return 0

@@ -280,7 +280,7 @@ class ExecutionRuntimeRepository(ExecutionAdapterRepository):
         # source, Stage 6.5's fresh authorization + durable runtime reservation
         # are the central admission. General Recon still requires its receipt.
         action=req.get("action") or {}
-        if (gate is None and action in ({"action_class":"TARGET_RECON","capability_id":"web_technology_fingerprinting","technique":"WEB_TECHNOLOGY_FINGERPRINT"}, {"action_class":"TARGET_RECON","capability_id":"web_surface_enumeration","technique":"BOUNDED_WEB_SURFACE_ENUMERATION"})
+        if (gate is None and action in ({"action_class":"TARGET_RECON","capability_id":"web_technology_fingerprinting","technique":"WEB_TECHNOLOGY_FINGERPRINT"}, {"action_class":"TARGET_RECON","capability_id":"web_surface_enumeration","technique":"BOUNDED_WEB_SURFACE_ENUMERATION"}, {"action_class":"TARGET_RECON","capability_id":"web_surface_discovery","technique":"BOUNDED_WEB_SURFACE_DISCOVERY"})
             and req.get("parameters",{}).get("source_wpt_intake_id")
             and req.get("target",{}).get("target_type")=="URL"):
             return None
@@ -332,7 +332,7 @@ class ExecutionRuntimeRepository(ExecutionAdapterRepository):
             if (attempt['state'] == 'SUCCEEDED' and not attempt['target_io_uncertain']
                     and attempt['events'][-1]['data'].get('resources_closed') is True
                     and item['result'] is not None and item['result']['status'] == 'SUCCEEDED'
-                    and item['result'].get('operation') in ('WEB_PROFILE_FINGERPRINT','WEB_PROFILE_ENUMERATION')):
+                    and item['result'].get('operation') in ('WEB_PROFILE_FINGERPRINT','WEB_PROFILE_ENUMERATION','WEB_PROFILE_DISCOVERY')):
                 from .wpt_budget import completed_request_cost
                 return completed_request_cost(item['result'].get('observation'),
                     item['record']['controls'].get('network_request_cost', 1))

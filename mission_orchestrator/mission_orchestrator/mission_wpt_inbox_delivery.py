@@ -28,6 +28,10 @@ def deliver(intake: dict) -> dict:
         'task_id', 'target', 'profile')}
     if intake.get('schema_version') in ('apts-wpt-governed-intake-v3','apts-wpt-governed-intake-v4'):
         payload['enumeration_context'] = intake['enumeration_context']
+    if intake.get('schema_version') == 'apts-wpt-governed-intake-v5':
+        # Surface-discovery follow-up: the WTP mirror only needs the round to label
+        # the job; the full discovery_context stays in the authoritative Mission store.
+        payload['discovery_round'] = intake['discovery_round']
     if intake.get('schema_version') in (
             'apts-wpt-governed-intake-v2', 'apts-wpt-recon-prequeue-v1'):
         payload.update({key: intake[key] for key in (

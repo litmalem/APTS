@@ -107,7 +107,7 @@ class WPTIntakeService:
         if self.repository.get_result(intake['intake_id']) is not None:
             return {'status':'RESULT_STORED','reason_code':'WPT_RESULT_ALREADY_STORED',
                     'execution_authorized':False,'target_io_performed':False}
-        if (intake["profile"] not in {"fingerprinting", "enumeration"}
+        if (intake["profile"] not in {"fingerprinting", "enumeration", "discovery"}
                 or authority.get("execution_status") != "EXECUTABLE"
                 or authority.get("task_lifecycle_state") != "RUNNING"
                 or authority.get("orchestration_status") != "ACTIVE"):
@@ -221,6 +221,15 @@ class WPTIntakeService:
             from adapters.profile_contract import validate_profile
             try:return deepcopy(validate_profile(value))
             except (ValueError,TypeError,KeyError,AttributeError) as exc:raise ExecutionRequestValidationError("Invalid sanitized bounded WPT result") from exc
+        if depth==0 and isinstance(value,dict) and value.get("schema_version")=="web-surface-discovery-v1":
+            # The surface-discovery result is a closed, body-free document whose own
+            # strict validator already rejects raw response material; it legitimately
+            # carries only *_sha256 digests (e.g. baseline.body_sha256), so the generic
+            # forbidden-substring walk (which would reject "body_sha256") is bypassed in
+            # favour of the dedicated contract validator.
+            from adapters.surface_discovery_contract import validate_discovery
+            try:return deepcopy(validate_discovery(value))
+            except (ValueError,TypeError,KeyError,AttributeError) as exc:raise ExecutionRequestValidationError("Invalid sanitized surface-discovery result") from exc
         if depth > 12:
             raise ExecutionRequestValidationError("Stage 6 WPT result nesting exceeds the limit")
         if value is None or type(value) in (bool, int, float, str):
@@ -343,6 +352,11 @@ class WPTIntakeService:
         if isinstance(observation, dict) and observation.get('schema_version') in ('web-technology-observation-v4','web-technology-observation-v5'):
             if observation.get('target') != intake['target']['target_value'] or observation.get('mode') != intake['profile']:
                 raise ExecutionRequestIntegrityError('WPT observation target/profile binding mismatch')
+        if isinstance(observation, dict) and observation.get('schema_version') == 'web-surface-discovery-v1':
+            if (observation.get('target') != intake['target']['target_value']
+                    or observation.get('mode') != 'discovery' or intake['profile'] != 'discovery'
+                    or observation.get('round') != intake['discovery_round']):
+                raise ExecutionRequestIntegrityError('WPT discovery observation target/round binding mismatch')
         record = {
             "schema_version": "apts-wpt-stage6-result-record-v1", "status": "VALIDATED_AND_STORED",
             "intake_id": intake_id, "mission_id": intake["mission_id"], "task_id": intake["task_id"],

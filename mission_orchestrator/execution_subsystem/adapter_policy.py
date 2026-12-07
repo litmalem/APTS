@@ -37,7 +37,7 @@ def compile_runtime_policy(authorization, adapter, now, *, bounded_web=True, sep
     if authorization["decision"] != "ALLOW":
         raise ExecutionSourceRejected("AUTHORITATIVE_" + authorization["decision"])
     constraints = authorization["policy_decision"]["constraints"]
-    profile_keys = {"read_only","target_actuation","workflow_profile","max_network_requests","compliance_obligations","max_requests","allowed_methods","execution_profile"} if bounded_web and adapter.operation in {"WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION"} else set()
+    profile_keys = {"read_only","target_actuation","workflow_profile","max_network_requests","compliance_obligations","max_requests","allowed_methods","execution_profile"} if bounded_web and adapter.operation in {"WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION", "WEB_PROFILE_DISCOVERY"} else set()
     unknown = set(constraints) - set(SUPPORTED_POLICY_CONSTRAINTS) - set(RUNTIME_CONSTRAINTS) - profile_keys
     if unknown:
         raise ExecutionSourceRejected("UNSUPPORTED_POLICY_CONSTRAINT:" + ",".join(sorted(unknown)))
@@ -47,9 +47,14 @@ def compile_runtime_policy(authorization, adapter, now, *, bounded_web=True, sep
     if base["reason_codes"] or base["human_review_required"]:
         raise ExecutionSourceRejected(";".join(base["reason_codes"]) or "POLICY_REQUIRES_VERIFIED_HUMAN_APPROVAL")
     limits = dict(DEFAULT_LIMITS)
-    web = bounded_web and adapter.operation in {"WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION"}
+    web = bounded_web and adapter.operation in {"WEB_PROFILE_FINGERPRINT", "WEB_PROFILE_ENUMERATION", "WEB_PROFILE_DISCOVERY"}
     enumeration = adapter.operation == "WEB_PROFILE_ENUMERATION"
-    if web: limits.update(timeout_seconds=30.0 if enumeration else 15.0,max_network_bytes=262144 if enumeration else 393216,max_output_bytes=60000)
+    discovery = adapter.operation == "WEB_PROFILE_DISCOVERY"
+    # Discovery reads real bodies (robots/sitemap + up to 4 JS bundles at 2 MiB each,
+    # then <=24 small verification GETs), so it needs a larger aggregate byte budget
+    # and output budget than fingerprint/enumeration. Still redirect-deny, GET-only.
+    if discovery: limits.update(timeout_seconds=45.0,max_network_bytes=8388608,max_output_bytes=300000)
+    elif web: limits.update(timeout_seconds=30.0 if enumeration else 15.0,max_network_bytes=262144 if enumeration else 393216,max_output_bytes=60000)
     context = authorization["evaluation"]["current_context"]
     sources = [context["mission_scope"], context["pentest_context"]["boundary"], context["pentest_context"]["task"]]
     deadlines = [parse_time(authorization["valid_until"], "valid_until")]
@@ -117,7 +122,7 @@ def compile_runtime_policy(authorization, adapter, now, *, bounded_web=True, sep
         elif key == "allowed_methods":
             if not isinstance(value,list) or "GET" not in value or any(v not in {"GET","HEAD"} for v in value): raise ExecutionSourceRejected("GET_NOT_AUTHORIZED")
         elif key == "execution_profile":
-            if value != ("wpt.bounded-enumeration.v1" if enumeration else "wpt.fingerprinting.v1"): raise ExecutionSourceRejected("UNSUPPORTED_EXECUTION_PROFILE")
+            if value != ("wpt.bounded-surface-discovery.v1" if discovery else "wpt.bounded-enumeration.v1" if enumeration else "wpt.fingerprinting.v1"): raise ExecutionSourceRejected("UNSUPPORTED_EXECUTION_PROFILE")
         elif key == "compliance_obligations":
             if not isinstance(value,list) or len(value)>50 or any(not isinstance(v,dict) or v.get("obligation_type")!="AUDIT" for v in value): raise ExecutionSourceRejected("UNSUPPORTED_COMPLIANCE_OBLIGATION")
     # Adaptive degradation (Jalur 1 pacing): a tighten-only delta derived from a
@@ -132,7 +137,7 @@ def compile_runtime_policy(authorization, adapter, now, *, bounded_web=True, sep
         raise ExecutionSourceRejected("RUNTIME_QUOTA_EXHAUSTED_OR_UNSUPPORTED")
     cost = 1
     if web:
-        cost=min(9 if enumeration else 6,limits["max_network_requests"],_wpt_reserved_requests(authorization["evaluation"]["execution_request"]))
+        cost=min(24 if discovery else 9 if enumeration else 6,limits["max_network_requests"],_wpt_reserved_requests(authorization["evaluation"]["execution_request"]))
         for cap in (context.get("governance_binding") or {}).get("capabilities",[]):
             if cap.get("capability_id")==adapter.capability_id:
                 cost=min(cost,_integer(cap.get("constraints",{}).get("max_requests",1),"capability.max_requests"))
@@ -237,5 +242,37 @@ def _wpt_enumeration_context(request):
             or not any(e.get("canonical_sha256")==record["integrity"]["canonical_sha256"] for e in request["evidence_basis"])):
             raise ExecutionSourceRejected("WPT_INTAKE_CONTEXT_BINDING_MISMATCH")
         return record["intake"].get("enumeration_context")
+    except (sqlite3.Error,TypeError,ValueError,KeyError) as exc:
+        raise ExecutionSourceRejected("WPT_INTAKE_CONTEXT_UNAVAILABLE") from exc
+
+
+def _wpt_discovery_binding(request):
+    """Resolve the sealed, authority-bound discovery plan inputs (round, context and,
+    for round 2, the sealed round-1 result) for a WPT discovery execution. Mirrors
+    ``_wpt_enumeration_context``: read-only, deterministic, never affects
+    scope/RoE/authorization, and binds to the same sealed intake the execution request
+    was authorized against. Fails closed when the bound intake carries no discovery
+    context (discovery only runs once chaining has populated it)."""
+    import json,sqlite3
+    from contextlib import closing
+    from .wpt_intake_repository import default_wpt_intake_path,_verify
+    intake_id=request["parameters"].get("source_wpt_intake_id")
+    if not intake_id:
+        raise ExecutionSourceRejected("WPT_DISCOVERY_INTAKE_REQUIRED")
+    try:
+        with closing(sqlite3.connect(default_wpt_intake_path().as_uri()+"?mode=ro",uri=True,timeout=5)) as conn:
+            row=conn.execute("SELECT record_json FROM wpt_governed_intakes WHERE intake_id=?",(intake_id,)).fetchone()
+        record=json.loads(row[0]) if row else None
+        if (not record or not _verify(record) or record["intake"]["intake_id"]!=intake_id
+            or not any(e.get("canonical_sha256")==record["integrity"]["canonical_sha256"] for e in request["evidence_basis"])):
+            raise ExecutionSourceRejected("WPT_INTAKE_CONTEXT_BINDING_MISMATCH")
+        intake=record["intake"]
+        ctx=intake.get("discovery_context")
+        if not isinstance(ctx,dict):
+            raise ExecutionSourceRejected("WPT_DISCOVERY_CONTEXT_MISSING")
+        round_no=int(intake.get("discovery_round",1))
+        if round_no not in (1,2):
+            raise ExecutionSourceRejected("WPT_DISCOVERY_ROUND_INVALID")
+        return {"round":round_no,"discovery_context":ctx,"round1_result":intake.get("discovery_round1_result")}
     except (sqlite3.Error,TypeError,ValueError,KeyError) as exc:
         raise ExecutionSourceRejected("WPT_INTAKE_CONTEXT_UNAVAILABLE") from exc

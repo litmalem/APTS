@@ -173,6 +173,44 @@ class JsSurfaceTest(unittest.TestCase):
         self.assertEqual(eng.route_mode_hint('nothing here'), 'unknown')
 
 
+class RouterLinkRouteTest(unittest.TestCase):
+    """Additive `js_router_link` route source: Angular routerLink, incl. Ivy AOT
+    compiled template instruction arrays. Classic route-config extraction and the
+    main.js fixture expectations are untouched (regression-guarded above)."""
+
+    def test_ivy_compiled_routerlink_arrays(self):
+        # Shape emitted by an Angular Ivy AOT build (compiled template instructions).
+        js = ('var t=[[1,`routerLink`,`/score-board`,`aria-label`,`Open`],'
+              '[`mat-list-item`,``,`routerLink`,`/photo-wall`]];')
+        routes = {r['route']: r for r in eng.extract_js_surface(js)['client_routes']}
+        self.assertIn('/score-board', routes)
+        self.assertIn('/photo-wall', routes)
+        self.assertEqual(routes['/score-board']['source'], 'js_router_link')
+
+    def test_routerlink_attribute_literals(self):
+        # Attribute-style routerLink where the path is its own string literal
+        # (not nested inside a template literal, which _literals treats as one token).
+        js = 'el(routerLink="/contact");el(routerLink=\'/about\');'
+        routes = {r['route'] for r in eng.extract_js_surface(js)['client_routes']}
+        self.assertIn('/contact', routes)
+        self.assertIn('/about', routes)
+
+    def test_bound_routerlink_and_assets_excluded(self):
+        # Bound [routerLink]="expr" carries no literal; an asset after routerLink is junk.
+        js = 'x([routerLink]="dynamicRoute");y(`routerLink`,`/logo.png`);z(`routerLink`,`/ok`);'
+        routes = {r['route'] for r in eng.extract_js_surface(js)['client_routes']}
+        self.assertIn('/ok', routes)
+        self.assertNotIn('/logo.png', routes)
+        self.assertNotIn('/dynamicRoute', routes)
+        self.assertFalse(any(r == '/dynamicroute' for r in routes))
+
+    def test_classic_path_config_still_js_router(self):
+        js = 'const r=[{path:"administration",component:A},{path:`score-board`,component:B}];'
+        routes = {r['route']: r['source'] for r in eng.extract_js_surface(js)['client_routes']}
+        self.assertEqual(routes.get('/administration'), 'js_router')
+        self.assertEqual(routes.get('/score-board'), 'js_router')
+
+
 class ClassifyTest(unittest.TestCase):
     def test_spa_fallback_by_hash(self):
         baseline = {'status_code': 200, 'body_sha256': 'c' * 64, 'content_type': 'text/html', 'body_bytes': 1000}

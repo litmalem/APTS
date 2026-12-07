@@ -84,6 +84,31 @@ class WPTIntakeAuthoritySource:
                 intake['enumeration_context']['enumeration_run_id'])
             if run is None or build_intake(run, schema_version=intake['schema_version']) != intake:
                 raise ExecutionRequestIntegrityError('CTI enumeration follow-up differs from authoritative analysis')
+        if intake.get('schema_version') == 'apts-wpt-governed-intake-v5':
+            # The discovery intake must be the exact deterministic projection of its
+            # sealed parent result (round 1: the enumeration result; round 2: the
+            # sealed round-1 discovery result). Re-derive it from the authoritative
+            # sealed records and reject any divergence. This never grants authority.
+            from .wpt_intake_repository import WPTIntakeRepository
+            from .discovery_followup_contract import (
+                build_discovery_round1_intake, build_discovery_round2_intake,
+            )
+            repository = WPTIntakeRepository()
+            parent_id = intake['discovery_source_intake_id']
+            parent = repository.get(parent_id)
+            parent_result = repository.get_result(parent_id)
+            if parent is None or parent_result is None:
+                raise ExecutionRequestIntegrityError('surface-discovery parent result is unavailable')
+            parent_intake = parent['record']['intake']
+            parent_result_record = parent_result['record']
+            builder = (build_discovery_round1_intake if intake['discovery_round'] == 1
+                       else build_discovery_round2_intake)
+            try:
+                rederived = builder(parent_intake, parent_result_record)
+            except (ValueError, KeyError, TypeError) as exc:
+                raise ExecutionRequestIntegrityError('surface-discovery follow-up differs from authoritative result') from exc
+            if rederived != intake:
+                raise ExecutionRequestIntegrityError('surface-discovery follow-up differs from authoritative result')
         mission = self.mission_source.current_context(intake["mission_id"])
         try:
             with closing(self.pentest_source._connect()) as conn:
@@ -142,7 +167,8 @@ class WPTIntakeAuthoritySource:
 
         profiles = {item["profile_id"]: item for item in wpt_capability_profile_definitions()}
         profile_id = {"fingerprinting": "wpt.fingerprinting.v1",
-                      "enumeration": "wpt.bounded-enumeration.v1"}[intake["profile"]]
+                      "enumeration": "wpt.bounded-enumeration.v1",
+                      "discovery": "wpt.bounded-surface-discovery.v1"}[intake["profile"]]
         profile = profiles[profile_id]
         action_class = profile["action"]["action_class"]
         scope_contract = mission["mission_scope"]
@@ -184,6 +210,14 @@ class WPTIntakeAuthoritySource:
             from adapters.profile_engine import plan_requests
             profile_limit = min(profile_limit, len(plan_requests(
                 target["target_value"], "enumeration", intake.get("enumeration_context"))))
+        elif intake["profile"] == "discovery":
+            # Reserve exactly the bounded plan length of this discovery round (round 1:
+            # <=3 well-known + <=4 scripts + 1 SPA baseline; round 2: <=24 static
+            # verification GETs), never the full per-profile ceiling.
+            from adapters.surface_discovery_engine import plan_discovery_requests
+            profile_limit = min(profile_limit, len(plan_discovery_requests(
+                target["target_value"], intake["discovery_round"], intake["discovery_context"],
+                intake.get("discovery_round1_result"))))
         limits["max_requests"] = min(profile_limit, mission_budget)
         if limits["max_requests"] < 1:
             raise ExecutionSourceRejected("no WPT requests remain within the current budget")

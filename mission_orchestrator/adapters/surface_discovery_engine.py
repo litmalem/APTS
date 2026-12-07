@@ -129,11 +129,17 @@ def _script_priority(path: str):
     return (3, path)
 
 
+def _target_prefix(target: str) -> str:
+    """The target's own path prefix (no trailing slash), '' for an origin root."""
+    return (urlsplit(str(target)).path or '/').rstrip('/')
+
+
 def spa_baseline_path(target: str) -> str:
-    """Deterministic path that practically cannot exist on the target server."""
+    """Deterministic path, anchored under the target prefix, that practically cannot
+    exist on the server (so a 200 means an SPA/soft-404 fallback, not a real page)."""
     digest = sha256_hex({'hash_domain': APTS_WPT_SURFACE_DISCOVERY_V1,
                          'purpose': 'spa-baseline', 'target': str(target)})
-    return '/' + digest[:24]
+    return (_target_prefix(target) or '') + '/' + digest[:24]
 
 
 # --- discovery context ---------------------------------------------------------
@@ -199,7 +205,10 @@ def plan_discovery_requests(target: str, round: int, discovery_context: dict,
                 'purpose': purpose, 'max_response_bytes': cap, 'follow_redirects': False}
 
     if round == 1:
-        plan = [item(p, purpose, TEXT_MAX_BYTES) for p, purpose in (
+        # Anchor well-known probes under the target's own path prefix so a prefixed
+        # scope (e.g. /WebGoat) never issues a request at the origin root.
+        prefix = _target_prefix(target)
+        plan = [item(prefix + p, purpose, TEXT_MAX_BYTES) for p, purpose in (
             ('/robots.txt', 'robots'),
             ('/sitemap.xml', 'sitemap'),
             ('/.well-known/security.txt', 'security_txt'))]
@@ -415,12 +424,23 @@ def _valid_endpoint_literal(val: str) -> bool:
     return True
 
 
+def _looks_like_route(val: str) -> bool:
+    """A client-route path literal: absolute, not a protocol-relative URL, not a
+    static asset, no whitespace, path-safe chars only. Used for Angular routerLink
+    values (classic templates and Ivy AOT compiled instruction arrays)."""
+    if not isinstance(val, str) or len(val) < 2 or not val.startswith('/'):
+        return False
+    if '//' in val or ' ' in val or _is_asset(val):
+        return False
+    return bool(re.fullmatch(r'/[A-Za-z0-9._~:%{}\-/]+', val))
+
+
 def extract_js_surface(js_text: str) -> dict:
     s = _mask_comments(str(js_text or ''))
     literals = _literals(s)
     routes, endpoints = {}, {}
 
-    def add_route(value):
+    def add_route(value, source='js_router'):
         r = value.strip()
         if r and not r.startswith('/'):
             r = '/' + r
@@ -429,7 +449,7 @@ def extract_js_surface(js_text: str) -> dict:
             return
         if len(routes) >= MAX_ROUTES:
             return
-        routes[norm] = {'route': norm, 'parameters': params, 'source': 'js_router'}
+        routes[norm] = {'route': norm, 'parameters': params, 'source': source}
 
     def add_endpoint(path, method, inferred, source='js_literal'):
         norm, params = _normalize_path_params(path)
@@ -458,6 +478,15 @@ def extract_js_surface(js_text: str) -> dict:
             elif re.search(r'\b(component|children|loadChildren|loadComponent|redirectTo|'
                            r'canActivate|element)\b|\bname\s*:|\bcomponent\s*:', nxt):
                 add_route(route_val)
+
+        # --- Angular routerLink (additive; covers Ivy AOT compiled templates) ---
+        # classic:   routerLink="/administration"   routerLink='/contact'
+        # Ivy array: `routerLink`,`/score-board`     [1,`routerLink`,`/photo-wall`]
+        # The route path is a static literal immediately preceded by a `routerLink`
+        # token/attribute; bound forms ([routerLink]="expr") carry no literal and are
+        # correctly skipped. Static-asset and malformed values are filtered.
+        if val.startswith('/') and 'routerLink' in before80 and _looks_like_route(val):
+            add_route(val, source='js_router_link')
 
         # --- server endpoints ---
         if not val.startswith('/'):
@@ -740,3 +769,60 @@ def normalize_discovery(target: str, round: int, discovery_context: dict,
                         'non-GET methods recorded, never requested'],
     }
     return result
+
+
+# --- sandbox frame bridge (mirrors bounded_profile.parse_batch, discovery-only) --
+def _parse_http_frame(raw: bytes):
+    head, _, body = raw.partition(b'\r\n\r\n')
+    lines = head.split(b'\r\n')
+    status = None
+    m = re.match(rb'HTTP/1\.[01] ([1-5][0-9]{2})', lines[0]) if lines else None
+    if m:
+        status = int(m.group(1))
+    ctype = ''
+    for line in lines[1:]:
+        if line.lower().startswith(b'content-type:'):
+            ctype = line.split(b':', 1)[1].strip().decode('latin-1', 'ignore')[:120]
+            break
+    return status, ctype, body
+
+
+def parse_discovery_batch(observation: dict, data: bytes) -> dict:
+    """Decode broker frames into per-purpose responses and assemble the sealed result.
+
+    Runs inside the sandbox worker. Bodies are decoded only to extract bounded
+    strings and digests; ``normalize_discovery`` never puts a body in its output.
+    Frames may exceed six (discovery round 2 verifies up to 24 endpoints); this is
+    independent of ``bounded_profile.parse_batch``'s own 6-frame limit, which is
+    untouched.
+    """
+    if observation.get('mode') != 'discovery':
+        raise ValueError('invalid discovery observation')
+    target = observation['target']
+    round_no = observation['round']
+    ctx = observation['discovery_context']
+    frames = observation['frames']
+    if not isinstance(frames, list) or len(frames) > 64:
+        raise ValueError('invalid discovery frames')
+    responses = []
+    end = 0
+    for frame in frames:
+        start, size, probe = frame['offset'], frame['length'], frame['probe']
+        if (type(start) is not int or type(size) is not int or type(probe) is not int
+                or start < end or size < 0 or start + size > len(data)):
+            raise ValueError('invalid frame range')
+        end = start + size
+        status, ctype, body = _parse_http_frame(data[start:start + size])
+        truncated = bool(frame.get('truncated'))
+        responses.append({
+            'purpose': frame['purpose'],
+            'url': frame['url'],
+            'path': frame.get('path') or urlsplit(frame['url']).path or '/',
+            'status_code': status,
+            'content_type': ctype,
+            'body_text': body.decode('utf-8', 'replace'),
+            'body_sha256': '' if truncated else hashlib.sha256(body).hexdigest(),
+            'body_bytes_observed': len(body),
+            'truncated': truncated,
+        })
+    return normalize_discovery(target, round_no, ctx, responses, observation.get('round1_result'))
