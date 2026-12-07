@@ -240,5 +240,20 @@
   "tests/test_exploitation_online_first.py::test_STAGE_7_OL_FIRST_ACCEPTANCE_deferred_plan_falls_back_to_stage6": true,
   "tests/test_exploitation_online_first.py::test_STAGE_7_OL_FIRST_ACCEPTANCE_fuzzing_without_l3_blocks_and_falls_back": true,
   "tests/test_exploitation_online_first.py::test_STAGE_7_OL_FIRST_ACCEPTANCE_insufficient_level_routes_to_review": true,
-  "tests/test_exploitation_online_first.py::test_STAGE_7_OL_FIRST_ACCEPTANCE_envelope_resolver_is_fail_closed": true
+  "tests/test_exploitation_online_first.py::test_STAGE_7_OL_FIRST_ACCEPTANCE_envelope_resolver_is_fail_closed": true,
+  "tests/test_l3_approval_plane.py::test_repository_round_trip_and_append_only_events": true,
+  "tests/test_l3_approval_plane.py::test_repository_refuses_unsealed_record": true,
+  "tests/test_l3_approval_plane.py::test_happy_path_request_approve_consume_single_use": true,
+  "tests/test_l3_approval_plane.py::test_pending_card_cannot_be_consumed": true,
+  "tests/test_l3_approval_plane.py::test_expired_token_is_revoked_and_rejected": true,
+  "tests/test_l3_approval_plane.py::test_binding_mismatch_rejected": true,
+  "tests/test_l3_approval_plane.py::test_denied_card_cannot_be_approved_or_consumed": true,
+  "tests/test_l3_approval_plane.py::test_emergency_stop_revokes_and_halts_plane": true,
+  "tests/test_l3_approval_plane.py::test_await_decision_returns_on_web_approve_and_times_out": true,
+  "tests/test_l3_approval_plane.py::test_gateway_fuzzing_fail_closed_without_web_approval": true,
+  "tests/test_l3_approval_plane.py::test_gateway_fuzzing_actuates_with_web_approval_then_single_use": true,
+  "tests/test_l3_approval_plane.py::test_gateway_fuzzing_blocked_after_web_deny": true,
+  "tests/test_l3_approval_plane.py::test_api_decision_flow_and_emergency_stop": true,
+  "tests/test_l3_approval_plane.py::test_api_rejects_cross_origin_decision": true,
+  "tests/test_l3_approval_plane.py::test_api_decision_requires_approver_and_valid_decision": true
 }
