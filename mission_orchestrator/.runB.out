@@ -1,0 +1,32 @@
+orchestration : paorch-2b2a9b24d0513598e7712b1aeef4f8a51e4ebe1fa27e2440
+mission       : mission-gmo-1d0e3419-0263-48c9-988e-22c4d4959c59
+plan target   : http://127.0.0.1:80//dvwa/  (binding only)
+DRIVEN target : http://127.0.0.1:3000  <-- override
+BRON constants: apts-online-exploitation-bron-actionspace-v1
+
+ACTION SPACE (1 actions, goal=['injection_confirmed:reflected-injection'])
+  - fuzz:reflected-injection@/rest/products/search   class=CONTROLLED_FUZZING method=POST prior=+0.000 cms=0.00 crit=0.00
+
+======================================================================
+  L3 HUMAN APPROVAL REQUIRED — CONTROLLED_FUZZING campaign (WEB)
+======================================================================
+  approval_id : l3appr-d5a27d5f6b8f625c515f5073be8a0e6b
+  action_class: CONTROLLED_FUZZING
+  primitive   : fuzz-campaign
+  target      : http://127.0.0.1:3000
+  Approve/deny at: http://127.0.0.1:8790/pentest/l3-approvals/?orchestration_id=paorch-2b2a9b24d0513598e7712b1aeef4f8a51e4ebe1fa27e2440
+  Waiting up to 12s for a human decision ...
+----------------------------------------------------------------------
+  NOT APPROVED (TIMEOUT) — the loop will fail-closed (0 sends).
+======================================================================
+
+ARMED — driving the real gateway ...
+
+session       : olxp-fa103ae3f8fbceb374f8f8cd910ecbec1c663cb1
+status        : COMPLETED · BLOCKED_GOVERNANCE
+oracle-return : 0.0  executed=0 blocked=1
+authorization_minted: False
+  t1 gov-blocked fuzz:reflected-injection@/rest/products/search               outcome=BLOCKED_GOVERNANCE  reason=REQUIRES_L3_APPROVAL:CONTROLLED_FUZZING
+
+persisted (bound to paorch-2b2a9b24d0513598e7712b1aeef4f8a51e4ebe1fa27e2440) -> data\pentest_subsystem_online_exploitation_loop.db
+Refresh the Online Exploitation Loop panel for this mission to see it.

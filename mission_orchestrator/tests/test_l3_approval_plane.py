@@ -19,7 +19,8 @@ from pentest_subsystem.active_exploit_contract import ACTION_CLASS_FUZZING, ACTI
 from pentest_subsystem.fuzzing_payload_engine import build_campaign_plan
 from pentest_subsystem.cae_success_oracle import SuccessOracle
 
-STAGE_7OL_L3_APPROVAL_ACCEPTANCE = "apts-stage7ol-l3-approval-plane-acceptance-v1"
+STAGE_7OL_L3_APPROVAL_ACCEPTANCE = "apts-stage7ol-l3-approval-plane-acceptance-v2"
+_MISSION_ID = "mission-gmo-1d0e3419-0263-48c9-988e-22c4d4959c59"
 
 _TARGET = {"target_type": "URL", "target_value": "http://127.0.0.1:3000"}
 _OTHER = {"target_type": "URL", "target_value": "http://127.0.0.1:4000"}
@@ -43,10 +44,11 @@ def _broker(tmp_path, clock=None, ttl=300):
     return PersistentApprovalBroker(repo, clock=clock, ttl_seconds=ttl), repo
 
 
-def _request(broker, target=_TARGET, nonce="n1"):
+def _request(broker, target=_TARGET, nonce="n1", mission_id=_MISSION_ID):
     return broker.request_approval(
         action_class=ACTION_CLASS_FUZZING, primitive_id=ae.FUZZ_CAMPAIGN_PRIMITIVE_ID,
-        target=target, http_method="GET", orchestration_id="paorch-x", nonce=nonce)
+        target=target, http_method="GET", orchestration_id="paorch-x",
+        mission_id=mission_id, nonce=nonce)
 
 
 # --------------------------------------------------------------------------
@@ -80,6 +82,25 @@ def test_card_view_never_exposes_a_token():
     view = lac.card_view(rec, now=1.0)
     assert "token" not in view and "token_sha256" not in view
     assert view["approver"] == "alice" and view["seconds_left"] == 300
+
+
+def test_contract_v2_mission_id_is_sealed_and_surfaced():
+    # v2 (additive): the owning human mission_id is part of the sealed core and is
+    # projected to the panel, while remaining optional for older/CLI callers.
+    b = lac.binding_of(action_class=ACTION_CLASS_FUZZING, primitive_id="fuzz-campaign", target=_TARGET)
+    rec = lac.approval_card_record(approval_id="l3appr-abc", state=lac.S_PENDING, binding=b,
+                                   http_method="GET", orchestration_id="paorch-x",
+                                   mission_id=_MISSION_ID, reversible=True, requested_at=1.0)
+    assert lac.verify(rec)
+    assert rec["schema_version"] == lac.L3_APPROVAL_RECORD_SCHEMA_VERSION
+    assert lac.card_view(rec, now=1.0)["mission_id"] == _MISSION_ID
+    tampered = {**rec, "mission_id": "mission-gmo-evil"}      # sealed -> tamper breaks verify
+    assert not lac.verify(tampered)
+    # Optional: omitting mission_id still builds a valid card (view reads None).
+    rec0 = lac.approval_card_record(approval_id="l3appr-x", state=lac.S_PENDING, binding=b,
+                                    http_method="GET", orchestration_id="paorch-x",
+                                    reversible=True, requested_at=1.0)
+    assert lac.verify(rec0) and lac.card_view(rec0, now=1.0)["mission_id"] is None
 
 
 # --------------------------------------------------------------------------
@@ -117,9 +138,11 @@ def test_happy_path_request_approve_consume_single_use(tmp_path):
     broker, _ = _broker(tmp_path, clock=clock)
     card = _request(broker)
     assert card["state"] == lac.S_PENDING and "token" not in card
+    assert card["mission_id"] == _MISSION_ID       # v2: owning mission surfaced
     ref = broker.approve(card["approval_id"], approver="alice")
     assert ref == card["approval_id"]              # the gateway's consume reference
     assert broker.status(ref) == lac.S_APPROVED
+    assert broker.record(ref)["mission_id"] == _MISSION_ID  # mission_id survives transitions
     out = broker.validate_and_consume(ref, action_class=ACTION_CLASS_FUZZING,
                                       primitive_id=ae.FUZZ_CAMPAIGN_PRIMITIVE_ID, target=_TARGET)
     assert out["approver"] == "alice"
