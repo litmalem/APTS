@@ -96,6 +96,16 @@ class ScopeContractCreate(BaseModel):
         return self
 
 
+class AuthorizationLevelGrantInput(BaseModel):
+    """Human-approved per-mission AL-025 autonomy-level grant (L1-L4), approved once."""
+    mission_id: str
+    scope_contract_id: str
+    authorized_level: int = Field(ge=1, le=4, description="1=L1 .. 4=L4 (full)")
+    authorization_reference: str
+    valid_from: Optional[str] = None
+    valid_until: Optional[str] = None
+
+
 class AuthorizationRequest(BaseModel):
     mission_id: str
     scope_contract_id: Optional[str] = None

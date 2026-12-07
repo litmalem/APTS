@@ -16,8 +16,8 @@ import time
 
 STATIC = Path(__file__).resolve().parent / 'static'
 PREFIX = '/api/governance/'
-GET_PATH = re.compile(r'^/api/governance/(?:console/(?:me|overview|records/(?:approvals|scopes|decisions|policies|audit|emergency-history)|approval/[A-Za-z0-9_-]+|policy/[A-Za-z0-9_-]+|scopes/[A-Za-z0-9_-]+/delegation-readiness)|diagnostics|runtime/status|architecture|human-layer|human-interaction|interfaces|outbox/status|emergency-stop|scope-contracts/[A-Za-z0-9_-]+|decisions/[A-Za-z0-9_-]+|correlation/missions/[A-Za-z0-9_.:-]+)$')
-POST_PATH = re.compile(r'^/api/governance/(?:console/(?:scopes|scopes/[A-Za-z0-9_-]+/revoke|policies/[A-Za-z0-9_-]+)|approvals/[A-Za-z0-9_-]+/decision|decisions/[A-Za-z0-9_-]+/revoke|emergency-stop/(?:activate|release)|events/retry)$')
+GET_PATH = re.compile(r'^/api/governance/(?:console/(?:me|overview|records/(?:approvals|scopes|decisions|policies|audit|emergency-history)|approval/[A-Za-z0-9_-]+|policy/[A-Za-z0-9_-]+|scopes/[A-Za-z0-9_-]+/delegation-readiness)|diagnostics|runtime/status|architecture|human-layer|human-interaction|interfaces|outbox/status|emergency-stop|scope-contracts/[A-Za-z0-9_-]+|decisions/[A-Za-z0-9_-]+|correlation/missions/[A-Za-z0-9_.:-]+|authorization-level/grant)$')
+POST_PATH = re.compile(r'^/api/governance/(?:console/(?:scopes|scopes/[A-Za-z0-9_-]+/revoke|policies/[A-Za-z0-9_-]+)|approvals/[A-Za-z0-9_-]+/decision|decisions/[A-Za-z0-9_-]+/revoke|emergency-stop/(?:activate|release)|events/retry|authorization-level/grant)$')
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None

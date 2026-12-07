@@ -21,6 +21,7 @@ from .human_layer import build_human_layer_contract
 from .human_interaction import build_human_interaction_contract
 from .models import (
     ApprovalDecisionInput,
+    AuthorizationLevelGrantInput,
     AuthorizationRequest,
     PolicyDecisionRevalidationRequest,
     EmergencyStopInput,
@@ -334,6 +335,48 @@ def decide_approval(approval_request_id: str, payload: ApprovalDecisionInput,
                     principal: ApprovalPrincipal = Depends(require_human_approver)):
     try:
         return {"status": "completed", **service.decide_approval(approval_request_id, payload, principal=principal)}
+    except Exception as exc:
+        raise _http_error(exc)
+
+
+# --- Per-mission autonomy envelope (AL-025 L1-L4 grant), approved once at mission start ---
+# #1: a human approver issues the grant (the "approve envelope per-mission" action). The
+# pentest orchestrator later fetches the ACTIVE grant over HTTP and surfaces it as the
+# autonomy envelope that gates target-touching online exploitation (L3). Issuing never
+# mints execution authorization; Stage 6 remains the only execution authority.
+@app.post("/api/governance/authorization-level/grant")
+def issue_authz_level_grant(payload: AuthorizationLevelGrantInput,
+                            principal: ApprovalPrincipal = Depends(require_human_approver)):
+    try:
+        grant = service.issue_authorization_level_grant(
+            mission_id=payload.mission_id, scope_contract_id=payload.scope_contract_id,
+            authorized_level=payload.authorized_level, approver=principal.principal_id,
+            authorization_reference=payload.authorization_reference,
+            valid_from=payload.valid_from, valid_until=payload.valid_until)
+        return {"status": "completed", "authorization_level_grant": grant}
+    except Exception as exc:
+        raise _http_error(exc)
+
+
+@app.get("/api/governance/authorization-level/grant")
+def get_active_authz_level_grant(mission_id: str, scope_contract_id: str | None = None,
+                                 principal=Depends(require("read"))):
+    try:
+        # scope_contract_id is optional: when omitted, resolve the mission's ACTIVE scope
+        # contract here (the authoritative mission<->scope binding lives in GSS), so the
+        # pentest side only needs the mission_id it already has.
+        if not scope_contract_id:
+            scope = service.repo.find_active_scope_for_mission(mission_id)
+            if not scope:
+                raise HTTPException(status_code=404, detail="No active scope contract for mission")
+            scope_contract_id = scope["scope_contract_id"]
+        grant = service.repo.get_active_level_grant(mission_id=mission_id, scope_contract_id=scope_contract_id)
+        if not grant:
+            raise HTTPException(status_code=404, detail="No active authorization-level grant")
+        return {"status": "completed", "authorization_level_grant": grant,
+                "scope_contract_id": scope_contract_id}
+    except HTTPException:
+        raise
     except Exception as exc:
         raise _http_error(exc)
 
