@@ -3,6 +3,17 @@
 This module has no network client. A registered Mission/Stage 6 adapter must
 perform each planned request through its authorized target broker. Fingerprint
 scores describe evidence strength, not calibrated probabilities or vulnerabilities.
+
+LEGACY (WS-DISC-0): Ini salinan MANDIRI (Standalone mode WTP). Sengaja TIDAK
+dikonsolidasi dengan ``mission_orchestrator/adapters/profile_engine.py``: salinan
+di mission_orchestrator menambah ekstraksi surface WS3-B (``forms`` / ``param_names``
+/ ``object_reference_params``) yang tidak dipakai mode Mandiri, dan mode Mandiri
+TIDAK boleh bergantung pada paket ``mission_orchestrator`` saat di-deploy terpisah
+(``app.standalone_scan`` meng-import ``adapters.profile_engine`` dari path lokalnya
+sendiri). Keduanya WAJIB menjaga konstanta yang dipakai bersama tetap sinkron
+(``FINGERPRINT_PATHS``, ``ENUMERATION_PATHS``, ``CTI_SURFACE_PROBES``,
+``MAX_CTI_SURFACE_PROBES``, ``MAX_HTML_BYTES``, ``SENSITIVE_HEADERS``). Drift pada
+konstanta tersebut dideteksi oleh ``tests/test_profile_engine_drift.py``.
 """
 from __future__ import annotations
 

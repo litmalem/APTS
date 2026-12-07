@@ -1,0 +1,3 @@
+Contact: mailto:security@lab.example.test
+Policy: http://127.0.0.1:3000/.well-known/policy
+Expires: 2030-01-01T00:00:00Z

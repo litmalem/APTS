@@ -1,0 +1,5 @@
+<?xml version="1.0"?>
+<!DOCTYPE foo [ <!ENTITY xxe "injected"> ]>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>http://127.0.0.1:3000/evil</loc></url>
+</urlset>
