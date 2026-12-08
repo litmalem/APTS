@@ -94,14 +94,49 @@ def test_applicability_signals():
 
 
 # --------------------------- status machine ---------------------------------
-def test_no_signal_not_applicable(tmp_path):
+def _inputs_origin(origin, enum=None):
+    return {"mission_id": "mission-b6", "target": {"target_type": "URL", "target_value": origin},
+            "enum_output": enum or {}, "orchestration_id": OID}
+
+
+def test_non_loopback_no_signal_not_applicable(tmp_path):
+    # No §7.1 signal, no identities, and a NON-loopback target -> truly nothing to test.
     rec = _Recorder()
     out = bl.maybe_run_bac_lane(_svc(tmp_path), OID, enabled=True, launcher=rec,
-                                load_inputs=lambda s, o: _inputs(), vh_getter=lambda o: {"output": {}},
-                                identities_getter=lambda origin: _idents(2), envelope=_envelope())
+                                load_inputs=lambda s, o: _inputs_origin("http://example.test"),
+                                vh_getter=lambda o: {"output": {}},
+                                identities_getter=lambda origin: _idents(0), envelope=_envelope())
     assert out["bac_lane"] == "NOT_APPLICABLE"
     assert rec.calls == []
     assert _latest(tmp_path)["target_io_performed"] is False
+
+
+def test_loopback_web_target_activates_needs_identities(tmp_path):
+    # A loopback LAB web target is itself a DMI-AT candidate once the main exploit path has
+    # run against it: the Lane activates and, with no identities yet, rests at NEEDS_IDENTITIES
+    # (active, awaiting identities) — never NOT_APPLICABLE, and still zero target I/O.
+    rec = _Recorder()
+    out = bl.maybe_run_bac_lane(_svc(tmp_path), OID, enabled=True, launcher=rec,
+                                load_inputs=lambda s, o: _inputs(), vh_getter=lambda o: {"output": {}},
+                                identities_getter=lambda origin: _idents(0), envelope=_envelope())
+    assert out["bac_lane"] == "NEEDS_IDENTITIES"
+    assert rec.calls == []
+    rec_latest = _latest(tmp_path)
+    assert rec_latest["target_io_performed"] is False
+    assert any(s["kind"] == "loopback_web_target" for s in rec_latest["signals"])
+
+
+def test_operator_identities_activate_without_surface_signal(tmp_path):
+    # No recon/VH access-control signal, but the operator provisioned >=2 identities ->
+    # the Lane activates (operator-intent) and (no envelope) rests at DRY_RUN_MATRIX.
+    rec = _Recorder()
+    out = bl.maybe_run_bac_lane(_svc(tmp_path), OID, enabled=True, launcher=rec,
+                                load_inputs=lambda s, o: _inputs(), vh_getter=lambda o: {"output": {}},
+                                identities_getter=lambda origin: _idents(2), envelope=None, now=NOW)
+    assert out["bac_lane"] == "DRY_RUN_MATRIX"
+    rec_latest = _latest(tmp_path)
+    assert {"kind": "operator_identities", "ref": "2"} in rec_latest["signals"]
+    assert rec.calls == []
 
 
 def test_signal_without_identities_needs_identities(tmp_path):
@@ -184,6 +219,47 @@ def test_write_tier_allowed_when_origin_free(tmp_path):
     out = bl.request_write(svc, OID, target, ["cand-xyz", "cand-abc"], online_active=lambda: False)
     assert out["bac_lane"] == "AWAITING_L3_WRITE"
     assert [c["candidate_id"] for c in out["cards"]] == ["cand-xyz", "cand-abc"]
+
+
+# --------------------------- UI request-run wiring --------------------------
+def test_request_run_creates_card_and_launches_worker(tmp_path):
+    rec = _Recorder()
+    target = {"target_type": "URL", "target_value": ORIGIN}
+    out = bl.request_run(_svc(tmp_path), OID, target, launcher=rec)
+    assert out["bac_lane"] == "AWAITING_L3" and out["worker"] == "AWAITING"
+    assert out["approval_id"]
+    assert len(rec.calls) == 1
+    fn, args = rec.calls[0]
+    assert fn is bl._run_campaign_after_approval and out["approval_id"] in args
+
+
+def test_after_approval_worker_denied_does_not_run(tmp_path):
+    target = {"target_type": "URL", "target_value": ORIGIN}
+    res = bl._run_campaign_after_approval(_svc(tmp_path), OID, target, "appr-x",
+                                          lambda broker, aid: "DENIED")
+    assert res["status"] == "NOT_APPROVED:DENIED"
+    assert _latest(tmp_path)["status"] == "DRY_RUN_MATRIX"
+    assert _latest(tmp_path)["target_io_performed"] is False
+
+
+# --------------------------- recent() (panel auto-bind) ---------------------
+def test_recent_returns_latest_per_orchestration_newest_first(tmp_path):
+    # Two orchestrations each written twice; recent() returns one row each, the LAST status,
+    # most-recently-written first (so the panel binds to the mission whose Lane just fired).
+    svc = _svc(tmp_path)
+    db = svc.repository.sqlite_path
+    bl._save_status(db, "orch-A", "m", ORIGIN, blc.STATUS_NEEDS_IDENTITIES,
+                    {"applicable": True, "signals": []}, approved_count=0, envelope_in=False, target_io=False)
+    bl._save_status(db, "orch-A", "m", ORIGIN, blc.STATUS_DRY_RUN_MATRIX,
+                    {"applicable": True, "signals": []}, approved_count=2, envelope_in=False, target_io=False)
+    bl._save_status(db, "orch-B", "m", ORIGIN, blc.STATUS_NEEDS_IDENTITIES,
+                    {"applicable": True, "signals": []}, approved_count=0, envelope_in=False, target_io=False)
+    repo = BacLaneRepository(bac_lane_sidecar_path_for(db))
+    rows = repo.recent(limit=10)
+    assert [r["orchestration_id"] for r in rows] == ["orch-B", "orch-A"]
+    by_oid = {r["orchestration_id"]: r for r in rows}
+    assert by_oid["orch-A"]["status"] == blc.STATUS_DRY_RUN_MATRIX   # latest, not the first
+    assert by_oid["orch-A"]["identities_approved"] == 2
 
 
 # --------------------------- contract integrity -----------------------------
