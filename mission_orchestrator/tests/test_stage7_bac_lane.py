@@ -275,5 +275,36 @@ def test_lane_status_record_seals_and_verifies(tmp_path):
     assert not blc.verify_lane_status(tampered)
 
 
+# --------------------------- B5: operator LAB seed endpoints ----------------
+def test_clean_seed_path_sanitizes():
+    assert bl._clean_seed_path("/rest/user/1", ORIGIN) == "/rest/user/1"
+    assert bl._clean_seed_path("rest/user/1", ORIGIN) == "/rest/user/1"          # leading slash added
+    assert bl._clean_seed_path(ORIGIN + "/api/Feedbacks/1", ORIGIN) == "/api/Feedbacks/1"
+    assert bl._clean_seed_path("http://evil.example/x", ORIGIN) is None          # cross-origin
+    assert bl._clean_seed_path("  ", ORIGIN) is None
+    assert bl._clean_seed_path("# a comment", ORIGIN) is None
+    assert bl._clean_seed_path("/has space", ORIGIN) is None
+
+
+def test_merge_seed_endpoints_unions_additively():
+    enum = {"object_reference_params": [{"name": "id"}],
+            "endpoint_discoveries": [{"path": "/rest/products", "method": "GET"}]}
+    merged = bl._merge_seed_endpoints(enum, ["/rest/user/1", "/rest/products", "http://evil/x"], ORIGIN)
+    paths = [d["path"] for d in merged["endpoint_discoveries"]]
+    assert paths == ["/rest/products", "/rest/user/1"]          # existing kept, new added, dup/cross-origin dropped
+    assert merged["object_reference_params"] == [{"name": "id"}]  # other surface fields preserved
+
+
+def test_request_run_forwards_seed_endpoints_to_worker(tmp_path):
+    rec = _Recorder()
+    target = {"target_type": "URL", "target_value": ORIGIN}
+    out = bl.request_run(_svc(tmp_path), OID, target, launcher=rec,
+                         seed_endpoints=["/rest/user/1", "/api/Feedbacks/1"])
+    assert out["bac_lane"] == "AWAITING_L3"
+    fn, args = rec.calls[0]
+    assert fn is bl._run_campaign_after_approval
+    assert ["/rest/user/1", "/api/Feedbacks/1"] in args          # threaded to the after-approval worker
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
