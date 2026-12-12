@@ -34,3 +34,4 @@ APTS_Control_Center/logs/mission.log
 *.log
 APTS_Control_Center/logs/vulndesk.log
 APTS_Control_Center/logs/gss_web.log
+mission_orchestrator/backups/reset-ui-20261212-175031/vulndesk-operational-before.sql

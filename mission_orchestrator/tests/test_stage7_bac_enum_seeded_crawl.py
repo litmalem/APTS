@@ -16,6 +16,7 @@ No invariant is relaxed: every request still goes through the gateway transport
 
 Run: python3 tests/test_stage7_bac_enum_seeded_crawl.py  (or via pytest)
 """
+import json
 import os
 import sys
 import threading
@@ -370,6 +371,227 @@ def test_gateway_noenum_run_stays_v1(bola_app, tmp_path):
     assert run["schema_version"] == amc.RUN_SCHEMA
     assert "seed_source" not in run
     assert ae.verify_ae_authz_run(run)
+
+
+# --------------------------------------------------------------------------- #
+# Fase 6 — automated gateway-side SPA/API discovery (general, no per-target rules)
+# --------------------------------------------------------------------------- #
+def test_script_srcs_same_origin_only():
+    html = ('<script src="/main.js"></script><script src="/vendor.js"></script>'
+            '<script src="https://cdn.evil/x.js"></script><script>inline()</script>')
+    assert ae._script_srcs(html, "http://127.0.0.1:3000") == [
+        "http://127.0.0.1:3000/main.js", "http://127.0.0.1:3000/vendor.js"]
+
+
+_JS_BUNDLE = (b"const base='/rest/products';\n"
+              b"axios.get('/api/Users');\n"
+              b"const u='/api/BasketItems/'+id;\n"      # parametric -> not seeded
+              b"routerLink=`/score-board`;\n")          # client route, not a server GET
+
+
+class _SpaHandler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _ok(self, body, ctype="text/html"):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.server.hits.append(self.path)
+        if self.path == "/":
+            return self._ok(b"<html><head><script src=\"/main.js\"></script></head>"
+                            b"<body><div id='app'></div></body></html>")
+        if self.path == "/main.js":
+            return self._ok(_JS_BUNDLE, "application/javascript")
+        if self.path == "/rest/products":
+            return self._ok(b"<div>product-catalog alpha beta</div>")
+        if self.path == "/api/Users":
+            return self._ok(b"<div>users-listing one two</div>")
+        self.send_response(404)
+        self.end_headers()
+
+
+@pytest.fixture()
+def spa_app():
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _SpaHandler)
+    httpd.hits = []
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    port = httpd.server_address[1]
+    yield httpd, f"http://127.0.0.1:{port}", port
+    httpd.shutdown()
+
+
+def _run_spa(spa_app, *, discover, tmp_path):
+    httpd, origin, port = spa_app
+    idents, provider, gw = _setup(origin, port)
+    target = {"target_type": "URL", "target_value": origin}
+    repo = AuthzMatrixRepository(tmp_path / "dmi.db")
+    run = gw.run_authz_matrix_campaign("orch-spa", target, identities=idents,
+                                       pairs=_pairs(idents), provider=provider,
+                                       envelope_in=True, discover_surface=discover, repository=repo)
+    return httpd, run, repo.candidates_for(run["run_id"])
+
+
+def test_discovery_off_by_default_no_bundle_fetch(spa_app, tmp_path):
+    """Non-regression: without discover_surface the JS bundle is never fetched."""
+    httpd, run, _ = _run_spa(spa_app, discover=False, tmp_path=tmp_path)
+    assert run["outcome"] == "COMPLETED"
+    assert "/main.js" not in httpd.hits
+    assert run["schema_version"] == amc.RUN_SCHEMA          # no surface -> v1
+
+
+def test_discovery_finds_and_tests_api_endpoints_from_js(spa_app, tmp_path):
+    """Fase 6: the gateway fetches the JS bundle, extracts /rest/products + /api/Users
+    (general prefix heuristics), then actively crawls + evaluates them as candidates."""
+    httpd, run, cands = _run_spa(spa_app, discover=True, tmp_path=tmp_path)
+    assert run["outcome"] == "COMPLETED"
+    assert ae.verify_ae_authz_run(run)
+    assert "/main.js" in httpd.hits                          # bundle fetched via gateway
+    assert "/rest/products" in httpd.hits and "/api/Users" in httpd.hits  # discovered -> crawled
+    assert run["schema_version"] == amc.RUN_SCHEMA_V2 and run["seed_source"] == amc.SEED_SOURCE_ENUM
+    eps = {c["candidate"]["endpoint_template"] for c in cands}
+    assert "/rest/products" in eps                           # discovered endpoint evaluated
+    assert all(amc.verify_candidate(c) for c in cands)
+
+
+# --------------------------------------------------------------------------- #
+# Fase M2 — own-id auth-crawl (horizontal BOLA auto-solve, general)
+# --------------------------------------------------------------------------- #
+def test_body_ids_reads_owner_fields_from_json():
+    from pentest_subsystem.authz_crawler import _body_ids
+    assert _body_ids({"user": {"id": 4, "name": "x"}}) == ["4"]
+    assert _body_ids({"data": [{"id": 7}, {"id": 9}]}) == ["7", "9"]
+    assert _body_ids({"total": 123, "page": 2}) == []     # non-owner keys ignored
+
+
+def test_object_templates_and_ownid_candidates_pure():
+    assert ams.object_templates({"object_endpoints": ["/rest/basket/{id}"]}) == {"/rest/basket/{id}"}
+    assert ams.object_templates({}) == set()
+    origin = "http://127.0.0.1:3000"
+    crawls = {"alice": _crawl_with("alice", origin, ["/rest/basket/4"]),
+              "bob": _crawl_with("bob", origin, ["/rest/basket/7"]),
+              PUBLIC_SESSION_REF: _crawl_with(PUBLIC_SESSION_REF, origin, [])}
+    # filter 5 drops the shared {id} template (both principals fetched their own) …
+    base = ams.filter_candidates(crawls, PUBLIC_SESSION_REF)
+    assert all(r["url_template"] != "/rest/basket/{id}" for r in base.get(("alice", "bob"), []))
+    # … ownid_candidates recovers U1's OWN-object request for cross-principal testing.
+    own = ams.ownid_candidates(crawls, {"/rest/basket/{id}"}, PUBLIC_SESSION_REF)
+    assert any(r["url"] == origin + "/rest/basket/4" for r in own[("alice", "bob")])
+    assert ams.ownid_candidates(crawls, set(), PUBLIC_SESSION_REF) == {}   # no-op
+
+
+_M2_SESS = {"SESS-ALICE-M2": ("4", b"<div>basket-alice apple banana cherry date elderberry</div>"),
+            "SESS-BOB-M2": ("7", b"<div>basket-bob xylophone yak zebra wombat vulture</div>")}
+_M2_JS = (b"axios.get('/rest/user/whoami');\n"
+          b"const b='/rest/basket/'+bid;\n")   # concrete whoami + parametric basket
+
+
+class _M2Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _uid(self):
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            if "=" in part:
+                k, v = part.strip().split("=", 1)
+                if k == "sess" and v in _M2_SESS:
+                    return _M2_SESS[v][0]
+        return None
+
+    def _ok(self, body, ctype="text/html"):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.server.hits.append(self.path)
+        p = self.path
+        if p == "/":
+            return self._ok(b"<html><head><script src=\"/main.js\"></script></head>"
+                            b"<body><div id='app'></div></body></html>")
+        if p == "/main.js":
+            return self._ok(_M2_JS, "application/javascript")
+        if p == "/rest/user/whoami":
+            uid = self._uid()
+            return self._ok(json.dumps({"user": {"id": int(uid)}}).encode() if uid else b"{}",
+                            "application/json")
+        if p.startswith("/rest/basket/"):
+            bid = p.rsplit("/", 1)[1]
+            for _c, (oid, body) in _M2_SESS.items():   # VULNERABLE BOLA: keyed by id, not caller
+                if oid == bid:
+                    return self._ok(body)
+            return self._ok(b"<div>empty-basket</div>")
+        self.send_response(404)
+        self.end_headers()
+
+
+def _setup_m2(origin, port):
+    vault = InMemoryVault()
+    idents = []
+    for label, cval in (("alice", "SESS-ALICE-M2"), ("bob", "SESS-BOB-M2")):
+        rec, cval = _identity(origin, label, "user", 1, cval)   # both rank 1 -> BOLA
+        vault.put(rec["credential_ref"], {"session": {"carrier": "cookie", "name": "sess", "value": cval}})
+        idents.append(rec)
+    provider = IdentityProvider(vault, RawLoopbackTransport())
+    gw = ae.ActiveExploitationGateway(_roe(port), transport=RawLoopbackTransport(),
+                                      oracle_fetcher=lambda: {"data": []},
+                                      approval_broker=ApprovalBroker(), success_oracle=SuccessOracle())
+    return idents, provider, gw
+
+
+def _pairs_m2(idents):
+    m = {i["label"]: i["identity_id"] for i in idents}
+    return [(m["alice"], m["bob"]), (m["bob"], m["alice"])]
+
+
+@pytest.fixture()
+def m2_app():
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _M2Handler)
+    httpd.hits = []
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    port = httpd.server_address[1]
+    yield httpd, f"http://127.0.0.1:{port}", port
+    httpd.shutdown()
+
+
+def _run_m2(m2_app, *, probe, tmp_path):
+    httpd, origin, port = m2_app
+    idents, provider, gw = _setup_m2(origin, port)
+    target = {"target_type": "URL", "target_value": origin}
+    repo = AuthzMatrixRepository(tmp_path / "dmi.db")
+    run = gw.run_authz_matrix_campaign("orch-m2", target, identities=idents,
+                                       pairs=_pairs_m2(idents), provider=provider,
+                                       envelope_in=True, discover_surface=True,
+                                       probe_object_ids=probe, repository=repo)
+    return httpd, run, repo.candidates_for(run["run_id"])
+
+
+def test_probe_off_never_fetches_own_object(m2_app, tmp_path):
+    """Non-regression: without probe_object_ids no own-id object endpoint is fetched."""
+    httpd, run, _ = _run_m2(m2_app, probe=False, tmp_path=tmp_path)
+    assert run["outcome"] == "COMPLETED"
+    assert not any(h.startswith("/rest/basket/") for h in httpd.hits)
+
+
+def test_m2_ownid_crawl_auto_solves_horizontal_bola(m2_app, tmp_path):
+    """Fase M2 end-to-end: the gateway discovers the parametric endpoint, observes each
+    principal's own id from the whoami BODY, fetches each principal's OWN basket, then the
+    DMI-AT oracle confirms horizontal BOLA when the other principal reads it. General."""
+    httpd, run, cands = _run_m2(m2_app, probe=True, tmp_path=tmp_path)
+    assert run["outcome"] == "COMPLETED"
+    assert ae.verify_ae_authz_run(run)
+    assert "/rest/basket/4" in httpd.hits and "/rest/basket/7" in httpd.hits   # own-id probe
+    by_ep = {}
+    for c in cands:
+        by_ep.setdefault(c["candidate"]["endpoint_template"], set()).add(c["verdict"])
+    assert "CONFIRMED" in by_ep.get("/rest/basket/{id}", set())     # BOLA auto-solved
+    assert run["summary"]["confirmed"] >= 1
+    assert run["semantics"]["authorization_minted"] is False
+    assert all(amc.verify_candidate(c) for c in cands)
 
 
 if __name__ == "__main__":

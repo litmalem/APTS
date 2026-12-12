@@ -79,10 +79,22 @@ def _context(a):
     paths=[]
     if os.getenv('MISSION_DB_DRIVER','sqlite').lower() != 'sqlite': raise RuntimeError('This package requires SQLite Mission; MySQL Mission reset is not supported.')
     envs={'mission_orchestrator.db':'MISSION_SQLITE_PATH','pentest_subsystem.db':'APTS_PENTEST_DB','execution_subsystem.db':'APTS_EXECUTION_DB','cti_feedback_repository.db':'APTS_CTI_FEEDBACK_DB'}
+    pentest_db=None
     for name,env in envs.items():
         f=pathlib.Path(os.getenv(env,str(pathlib.Path(a.mission_root)/'data'/name))).resolve()
         if not f.is_file(): raise FileNotFoundError(f)
         paths.append((f,False))
+        if name=='pentest_subsystem.db': pentest_db=f
+    # Operational sidecar DBs derived from the pentest DB (single source of truth:
+    # pentest_subsystem.l3_approval_repository.l3_sidecar_path_for and
+    # online_exploitation_repository.sidecar_path_for). They hold the L3 Human-Approval
+    # cards/events/plane and the Online Exploitation Loop runs rendered by the :8790
+    # panels. Additive reset scope; reset only when present (a mission may never have
+    # exercised either plane). Operational data only — no KEEP/reference rows to preserve.
+    if pentest_db is not None:
+        for suffix in ('_l3_approvals.db','_online_exploitation_loop.db'):
+            sidecar=pentest_db.with_name(pentest_db.stem+suffix)
+            if sidecar.is_file() and all(sidecar!=x[0] for x in paths): paths.append((sidecar,False))
     for f in [pathlib.Path(os.getenv('WTP_DB_PATH',str(pathlib.Path(a.wtp_root)/'data'/'profiler.sqlite3'))).resolve(), pathlib.Path(a.mission_root).resolve()/'data'/'profiler.sqlite3']:
         if f.is_file() and all(f!=x[0] for x in paths): paths.append((f,True))
     if not any(j for _,j in paths): raise FileNotFoundError('WTP profiler.sqlite3 not found; set WTP_DB_PATH to the actual path.')

@@ -177,4 +177,45 @@ class EnrichmentResetTests(unittest.TestCase):
         finally:first.server_close()
 
 
+class SidecarResetScopeTests(unittest.TestCase):
+    """The L3 Human-Approval and Online Exploitation Loop sidecars (rendered by the
+    :8790 panels) must fall within the reset scope and be fully emptied."""
+
+    def _make_sidecar(self, path, table, rows):
+        conn=sqlite3.connect(path)
+        try:
+            conn.execute('CREATE TABLE '+table+' (id INTEGER PRIMARY KEY, v TEXT)')
+            conn.executemany('INSERT INTO '+table+' (v) VALUES (?)',[(str(i),) for i in range(rows)])
+            conn.commit()
+        finally: conn.close()
+
+    def test_sidecar_suffixes_match_canonical_helpers(self):
+        # Guards against drift: reset_apts derives sidecar names by suffixing the
+        # pentest DB stem; those names must equal the single-source-of-truth helpers.
+        import sys
+        sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'mission_orchestrator'))
+        from pentest_subsystem.l3_approval_repository import l3_sidecar_path_for
+        from pentest_subsystem.online_exploitation_repository import sidecar_path_for
+        pentest=Path('x')/'data'/'pentest_subsystem.db'
+        self.assertEqual(pentest.with_name(pentest.stem+'_l3_approvals.db'),
+                         l3_sidecar_path_for(pentest))
+        self.assertEqual(pentest.with_name(pentest.stem+'_online_exploitation_loop.db'),
+                         sidecar_path_for(pentest))
+
+    def test_reset_empties_sidecar_tables(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            pentest=root/'pentest_subsystem.db'
+            sqlite3.connect(pentest).close()
+            l3=pentest.with_name(pentest.stem+'_l3_approvals.db')
+            loop=pentest.with_name(pentest.stem+'_online_exploitation_loop.db')
+            self._make_sidecar(l3,'l3_approval_cards',7)
+            self._make_sidecar(loop,'online_loop_runs',3)
+            for f,n in ((l3,7),(loop,3)):
+                self.assertEqual(reset_apts.reset_sqlite(f,None,preview=True)['rows'],n)
+                rep=reset_apts.reset_sqlite(f,f.with_suffix('.bak'),enabled=True)
+                self.assertEqual(rep['rows_removed'],n)
+                self.assertEqual(reset_apts.reset_sqlite(f,None,preview=True)['rows'],0)
+
+
 if __name__=='__main__':unittest.main()

@@ -207,5 +207,15 @@ hari ini `enum_output` masih kosong. Dua opsi melengkapi:
 - **B4 — TODO.** Validasi live LAB vs Juice Shop (pakai seed operator B5 atau surface WS-DISC); butuh approval L3 manusia + restart :8790.
 - **B5 — SELESAI (hijau).** Stopgap operator-seed: field panel "Endpoint seed (LAB)" → `/lane/request-run` → `request_run(seed_endpoints=…)` → di-merge ke `enum_surface` (path-only, same-origin; gateway tetap loopback+LAB). **Butuh restart :8790** agar HTML/JS baru tersaji.
 
+- **B6 — SELESAI (hijau).** **Automated discovery (general)**: discovery sisi-gateway. Di `run_authz_matrix_campaign` (kwarg `discover_surface`, di-set True oleh lane), gateway mengambil `/` + bundle JS same-origin (loopback+LAB, budget-counted) lalu memakai parser WS-DISC yang SUDAH ADA (`adapters/surface_discovery_engine.extract_js_surface`) untuk mengekstrak server-endpoint (heuristik prefix `/api,/rest,/graphql,…` + marker `fetch/axios/.get`), lalu di-union ke `enum_surface`. Fail-open; hanya path GET konkret (parametric `:id` ditinggalkan untuk lapis M2). **General, tanpa aturan per-target, tanpa dependensi enumeration.** `authz_seed_urls` kini juga melewati path `/:param`.
+
+Catatan arsitektur: enumeration (Stage 5.x) **projection-only** (invariant #4) sehingga tak bisa fetch SPA sendiri; discovery diletakkan di **gateway** (eksekutor sah) — reuse parser pure WS-DISC, bukan kode custom. Discovery mengisi endpoint GET konkret; endpoint parametric (`/rest/basket/:id`) dialirkan ke channel `object_endpoints` untuk lapis M2.
+
+- **M2 — SELESAI (hijau).** **Own-id auth-crawl (BOLA ber-id, general).** Tiga tambahan aditif yang membuat seluruh pipeline DMI-AT yang sudah ada (M1/mutate/oracle V1-V6) bisa membuktikan horizontal BOLA otomatis:
+  1. **Observasi own-id dari BODY respons** (`authz_crawler._body_ids`): id milik principal (basket/user/order) biasanya ada di JSON body, bukan URL. Baca nilai id-shaped pada key owner (`_ID_OWNER_FIELDS`) dari `body_json`, bounded, tanpa aturan per-target. Disurfacekan via `observed_ids()` TAPI **tidak di-seal** ke crawl record → hash record lama tak berubah (invariant #2).
+  2. **Pass-2 probe (`gateway._probe_object_ids`)**: untuk tiap principal, ambil objek MILIKNYA sendiri — template parametric diisi own-id principal itu (mis. `/rest/basket/4`) lewat gateway sebagai principal itu. Memberi oracle baseline pemilik yang tak terjangkau `<a href>` di SPA. Reuse crawler (1 GET/url, ekstraksi TE/id/body-id), bounded `_MAX_OBJECT_PROBES`, budget-counted, fail-open.
+  3. **`ownid_candidates`**: emit request own-object U1 per pasangan, **bypass filter 2/5** supaya template `{id}` yang juga di-fetch tiap principal untuk dirinya tak di-drop. Oracle lalu CONFIRM saat U2 me-replay objek U1 dan mendapat konten U1.
+  Gateway: kwarg `probe_object_ids` (default False; lane set True). Default False → test gateway lama byte-identical.
+
 Tiap fase: jalankan `pytest mission_orchestrator/tests/` terkait, pastikan `verify_*` hijau,
-commit per fase. B1–B3+B5 belum di-commit. Tanpa run live, **tidak ada klaim** "BAC terbukti" sampai B4 hijau.
+commit per fase. B1–B3+B5+B6+M2 belum di-commit. Tanpa run live, **tidak ada klaim** "BAC terbukti" sampai B4 hijau (butuh L3 manusia + restart :8790).
