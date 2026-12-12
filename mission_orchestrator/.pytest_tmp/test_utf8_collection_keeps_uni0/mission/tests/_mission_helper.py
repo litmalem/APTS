@@ -1,1 +1,0 @@
-TOKEN = 'mission-test-helper'

@@ -246,5 +246,21 @@
   "tests/test_stage7_bac_gateway_write.py::test_confirmed_with_verified_rollback": true,
   "tests/test_stage7_bac_gateway_write.py::test_snapshot_failure_is_indeterminate": true,
   "tests/test_stage7_bac_gateway_write.py::test_rollback_failure_halts": true,
-  "tests/test_stage7_bac_gateway_write.py::test_no_secret_in_run_or_records": true
+  "tests/test_stage7_bac_gateway_write.py::test_no_secret_in_run_or_records": true,
+  "tests/test_stage7_bac_lane.py::test_non_loopback_no_signal_not_applicable": true,
+  "tests/test_stage7_bac_lane.py::test_loopback_web_target_activates_needs_identities": true,
+  "tests/test_stage7_bac_lane.py::test_operator_identities_activate_without_surface_signal": true,
+  "tests/test_stage7_bac_lane.py::test_signal_without_identities_needs_identities": true,
+  "tests/test_stage7_bac_lane.py::test_identities_without_permission_dry_run_no_io": true,
+  "tests/test_stage7_bac_lane.py::test_envelope_in_launches_once_then_idempotent": true,
+  "tests/test_stage7_bac_lane.py::test_low_envelope_below_l3_dry_run": true,
+  "tests/test_stage7_bac_lane.py::test_flag_off_is_noop": true,
+  "tests/test_stage7_bac_lane.py::test_lane_exception_does_not_break_caller": true,
+  "tests/test_stage7_bac_lane.py::test_write_tier_blocked_when_online_loop_active": true,
+  "tests/test_stage7_bac_lane.py::test_write_tier_allowed_when_origin_free": true,
+  "tests/test_stage7_bac_lane.py::test_request_run_creates_card_and_launches_worker": true,
+  "tests/test_stage7_bac_lane.py::test_after_approval_worker_denied_does_not_run": true,
+  "tests/test_stage7_bac_lane.py::test_recent_returns_latest_per_orchestration_newest_first": true,
+  "tests/test_stage7_bac_lane.py::test_lane_status_record_seals_and_verifies": true,
+  "tests/test_stage7_bac_lane.py::test_request_run_forwards_seed_endpoints_to_worker": true
 }
