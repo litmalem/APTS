@@ -4231,6 +4231,7 @@
   "tests/test_stage7_bac_identity.py::test_mask_username",
   "tests/test_stage7_bac_identity.py::test_no_secret_in_record_sqlite_or_repr",
   "tests/test_stage7_bac_identity.py::test_recipe_rejects_cross_origin_nonloopback_and_foreign_placeholder",
+  "tests/test_stage7_bac_identity.py::test_reconcile_pending_flips_approved_card_and_persists",
   "tests/test_stage7_bac_identity.py::test_revoke_deletes_vault_and_marks_revoked",
   "tests/test_stage7_bac_identity.py::test_seal_verify_and_deterministic_id",
   "tests/test_stage7_bac_identity.py::test_vault_unavailable_rejects_upsert_without_writing",

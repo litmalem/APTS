@@ -192,6 +192,32 @@ def test_lifecycle_draft_pending_approved_and_rechange_redrafts(tmp_path):
     assert redraft["approval_id"] is None
 
 
+def test_reconcile_pending_flips_approved_card_and_persists(tmp_path):
+    # The UI never calls refresh_state per-id; reconcile_pending walks PENDING identities,
+    # pulls the L3 verdict, and PERSISTS the new state so approved_identities sees it after.
+    svc, repo = _svc(tmp_path)
+    vault = InMemoryVault()
+    l3_repo = L3ApprovalRepository(tmp_path / "l3.db")
+    broker = PersistentApprovalBroker(l3_repo)
+    rec = svc.upsert({
+        "label": "juice-user", "target_origin": _ORIGIN, "role_label": "user",
+        "role_rank": 1, "credential_kind": "PASSWORD", "auth_recipe": _JSON_BEARER,
+        "username": "user@juice-sh.op", "password": _PASSWORD,
+    }, vault=vault)
+    iid = rec["identity_id"]
+    pending = svc.request_approval(iid, broker=broker, orchestration_id="orch-1", mission_id="m-1")
+
+    # before approval, reconcile leaves it PENDING
+    assert [r["state"] for r in svc.reconcile_pending(l3_repo=l3_repo) if r["identity_id"] == iid] == [idc.STATE_PENDING]
+
+    broker.approve(pending["approval_id"], approver="human-approver")
+    reconciled = svc.reconcile_pending(l3_repo=l3_repo)
+    assert next(r for r in reconciled if r["identity_id"] == iid)["state"] == idc.STATE_APPROVED
+    # persisted: a fresh read (no refresh_state call) now sees APPROVED
+    assert repo.get(iid)["state"] == idc.STATE_APPROVED
+    assert svc.approved_identities(_ORIGIN)[0]["identity_id"] == iid
+
+
 def test_revoke_deletes_vault_and_marks_revoked(tmp_path):
     svc, repo = _svc(tmp_path)
     vault = InMemoryVault()
