@@ -489,9 +489,26 @@ def extract_js_surface(js_text: str) -> dict:
             add_route(val, source='js_router_link')
 
         # --- server endpoints ---
-        if not val.startswith('/'):
-            continue
         path = val
+        if not path.startswith('/'):
+            # Template literal whose dynamic prefix (e.g. `${this.hostServer}`) tokenized
+            # to a leading ':param', so the real endpoint begins at the first recognised
+            # API-prefix segment: `${host}/rest/basket/${id}` -> ':param/rest/basket/:param'
+            # -> /rest/basket/:param. Re-anchor ONLY when everything before that segment is
+            # interpolation/empty (a genuine host-prefixed path) and the value is not an
+            # absolute URL (keeps cross-origin literals out). Additive: '/'-leading literals
+            # keep their exact prior behaviour (path = val). Deterministic, no I/O.
+            if '://' in path:
+                continue
+            segs = path.split('/')
+            anchor = None
+            for idx, seg in enumerate(segs):
+                if seg.lower() in _ENDPOINT_PREFIXES or _VERSION_PREFIX.match(seg):
+                    anchor = idx
+                    break
+            if anchor is None or not all(s in ('', ':param') for s in segs[:anchor]):
+                continue
+            path = '/' + '/'.join(segs[anchor:])
         # simple concatenation: "/api/BasketItems/" + ident  -> /api/BasketItems/:ident
         if path.endswith('/'):
             cm = re.match(r'\s*\+\s*([A-Za-z_$][\w$]*)', nxt)

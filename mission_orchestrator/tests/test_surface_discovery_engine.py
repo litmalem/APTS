@@ -167,6 +167,34 @@ class JsSurfaceTest(unittest.TestCase):
             self.assertNotIn(junk, paths)
         self.assertFalse(any(p.endswith(('.css', '.js')) for p in paths))
 
+    def test_interpolated_prefix_object_endpoint_reanchored(self):
+        # Angular SPA HttpClient template literal with an interpolated host prefix:
+        #   this.http.get(`${this.hostServer}/rest/basket/${e}`)
+        # tokenizes to ':param/rest/basket/:param'. The real object endpoint must be
+        # recovered (re-anchored at the first API-prefix segment), so the DMI-AT
+        # own-id (M2) layer can prove horizontal BOLA on View Basket.
+        js = 'find(e){return this.http.get(`${this.hostServer}/rest/basket/${e}`)}'
+        eps = {e['path']: e for e in eng.extract_js_surface(js)['server_endpoints']}
+        self.assertIn('/rest/basket/:param', eps)
+        self.assertIn('GET', eps['/rest/basket/:param']['methods'])
+
+    def test_interpolated_prefix_collection_endpoint_reanchored(self):
+        js = 'host=`${this.hostServer}/rest/products`;'
+        paths = {e['path'] for e in eng.extract_js_surface(js)['server_endpoints']}
+        self.assertIn('/rest/products', paths)
+
+    def test_reanchor_rejects_absolute_url_and_plain_substring(self):
+        # Must NOT turn a cross-origin absolute URL or an arbitrary literal that merely
+        # contains an api-ish word into a same-origin endpoint. Only genuine
+        # interpolation-only prefixes (:param / empty) are re-anchored.
+        for js in ('x("https://evil.example/rest/secret")', 'x("foo/api/bar")'):
+            paths = {e['path'] for e in eng.extract_js_surface(js)['server_endpoints']}
+            self.assertEqual(paths, set(), js)
+
+    def test_reanchor_is_deterministic(self):
+        js = 'this.http.get(`${this.hostServer}/rest/basket/${e}`)'
+        self.assertEqual(eng.extract_js_surface(js), eng.extract_js_surface(js))
+
     def test_route_mode_hint(self):
         self.assertEqual(eng.route_mode_hint(self.js), 'hash')
         self.assertEqual(eng.route_mode_hint('createWebHistory();'), 'history')
