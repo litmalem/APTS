@@ -126,6 +126,33 @@ def test_body_truncated(server):
     assert len(resp["body_text"]) == AUTHZ_BODY_MAX_BYTES
 
 
+def test_body_cap_override_reads_full_large_bundle(server):
+    # WS-BAC-LANE W3+: a per-call override RAISES the cap so a large SPA JS bundle is read
+    # in full (its object endpoints, e.g. /rest/basket/:id, live past the 256 KiB default
+    # and were being truncated away before discovery could see them).
+    full = AUTHZ_BODY_MAX_BYTES + 5000
+    resp = _tx()({"url": server + "/big", "method": "GET", "_authz_max_bytes": full + 10000})
+    assert resp["truncated"] is False
+    assert len(resp["body_text"]) == full
+
+
+def test_body_cap_override_never_lowers_default(server):
+    # An override below the default must NOT shrink the cap (non-regression: crawl/probe
+    # fetches keep the full default even if some caller passes a small value).
+    resp = _tx()({"url": server + "/big", "method": "GET", "_authz_max_bytes": 10})
+    assert resp["truncated"] is True
+    assert len(resp["body_text"]) == AUTHZ_BODY_MAX_BYTES
+
+
+def test_body_cap_override_clamped_to_ceiling(server):
+    # An absurd override is clamped to the hard ceiling (bounded memory, no unbounded read).
+    from pentest_subsystem.authz_transport import AUTHZ_BODY_MAX_BYTES_CEILING
+    resp = _tx()({"url": server + "/big", "method": "GET",
+                  "_authz_max_bytes": AUTHZ_BODY_MAX_BYTES_CEILING * 1000})
+    assert resp["truncated"] is False
+    assert len(resp["body_text"]) == AUTHZ_BODY_MAX_BYTES + 5000
+
+
 def test_public_response_has_no_cookie_value(server):
     resp = _tx()({"url": server + "/setcookie", "method": "GET"})
     assert resp["headers"]["set_cookie_names"] == ["sess"]

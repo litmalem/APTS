@@ -1,4 +1,7 @@
 {
   "aptsGS/tests/test_scope_target_url_type.py": true,
-  "mission_orchestrator/tests/test_vulnerability_hypothesis_workspace.py": true
+  "mission_orchestrator/tests/test_vulnerability_hypothesis_workspace.py": true,
+  "mission_orchestrator/tests/test_stage7_bac_write_production.py": true,
+  "mission_orchestrator/tests/test_stage7_bac_write_tier_run.py": true,
+  "mission_orchestrator/tests/test_stage7_bac_owner_ctx_w3.py": true
 }
