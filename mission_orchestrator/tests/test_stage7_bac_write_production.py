@@ -106,6 +106,10 @@ class _Handler(BaseHTTPRequestHandler):
                 {"authentication": {"token": "tok-" + str(bid), "bid": bid, "umail": body.get("email")}}
             ).encode())
         if self.path == "/api/BasketItems":
+            # Realistic Juice: the write needs a valid bearer (any authenticated user) — the
+            # VULN is only that it then trusts the body BasketId (no owner check on it).
+            if not str(self.headers.get("Authorization") or "").startswith("Bearer tok-"):
+                return self._send(401, b'{"error":"unauth"}')
             bid = int(body.get("BasketId"))            # VULNERABLE: trust the body BasketId
             iid = self.server.counter
             self.server.counter += 1
@@ -245,6 +249,40 @@ def test_production_unapproved_blocked_zero_send(tmp_path, monkeypatch):
                                            awaiter=lambda _b, _a: "PENDING")
         assert res["summary"]["confirmed"] == 0, res["summary"]
         assert httpd.store[1] == {} and httpd.store[2] == {}
+    finally:
+        httpd.shutdown()
+
+
+def test_second_account_login_fails_records_session_lost(tmp_path, monkeypatch):
+    """The live blocker for Manipulate Basket: the attacker account cannot log in. The
+    horizontal BOLA write pair then needs a principal we can't authenticate, so the gateway
+    records a VISIBLE BLOCKED/SESSION_LOST candidate (not a silent skip) — and nothing is
+    written. Here the attacker's email is not registered in the fake, so its login 401s."""
+    httpd, origin, port = _app()
+    try:
+        monkeypatch.setattr(bl._roe, "resolve_exploitation_roe", lambda *a, **k: _roe(port))
+        monkeypatch.setattr(bl, "default_vault", lambda: vault)
+        svc = _Service(tmp_path / "mission.db")
+        # victim is registered (bid=1); attacker uses an unregistered email -> login fails.
+        vault = InMemoryVault()
+        idents = []
+        for label, email in (("victim", "victim@lab"), ("attacker", "ghost@lab")):
+            rec, email = _identity(origin, label, email)
+            vault.put(rec["credential_ref"], {"username": email, "password": "pw"})
+            idents.append(rec)
+        provider = IdentityProvider(vault, RawLoopbackTransport())
+        _patch_identities(monkeypatch, idents)
+        target = {"target_type": "URL", "target_value": origin}
+        plan = bl.plan_write(svc, OID, target, write_seed={"preset": "basket_item"})
+        cids = [c["candidate_id"] for c in plan["candidates"]]
+        cards = bl.request_write(svc, OID, target, cids)["cards"]
+        _approve_all(svc.repository.sqlite_path, cards)
+        card_map = {c["candidate_id"]: c["approval_id"] for c in cards}
+        res = bl._run_write_after_approval(svc, OID, target, card_map, None, provider=provider)
+        assert res.get("status") == "COMPLETED", res
+        assert res["summary"]["confirmed"] == 0, res["summary"]        # no cross-principal proof
+        assert res["summary"]["blocked"] >= 1, res["summary"]          # SESSION_LOST surfaced
+        assert httpd.store[1] == {} and httpd.store[2] == {}           # nothing written
     finally:
         httpd.shutdown()
 
