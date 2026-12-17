@@ -289,6 +289,54 @@ def test_bff_human_mission_authoring_is_server_owned_and_bounded(web):
     assert 'scope_contract_id' not in payload and 'authorized' not in payload
 
 
+def test_bff_human_mission_authoring_binds_governance_actor(web):
+    server,url,s,calls,_=web
+    headers,_=login(web)
+    original=server.upstream
+    def operator_upstream(path,token,body=None):
+        if path.endswith('/console/me'):
+            return {'principal_id':'person-01','roles':['OPERATOR'],'capabilities':['read','mission_author','emergency_activate','retry']}
+        return original(path,token,body)
+    server.upstream=operator_upstream
+    body={
+        'client_request_id':'hui-test-actor',
+        'mission_kind':'AUTHORIZED_PENTEST',
+        'objective_type':'AUTHORIZED_PENTEST',
+        'objective':'Validate the explicitly authorized lab scope and collect evidence.',
+        'success_criteria':['Evidence is recorded'],
+        'budgets':{'max_duration_seconds':600},
+        'required_subsystems':['CTI','PENTEST'],
+        'metadata':{'governance_actor':'  lit  '},
+    }
+    r=s.post(url+'/api/human/missions',json=body,headers=headers)
+    assert r.status_code==200
+    _,payload=server._mission_calls[-1]
+    assert payload['metadata']['governance_actor']=='lit'  # trimmed, server-owned
+
+
+def test_bff_human_mission_authoring_rejects_bad_governance_actor(web):
+    server,url,s,_,_=web
+    headers,_=login(web)
+    original=server.upstream
+    def operator_upstream(path,token,body=None):
+        if path.endswith('/console/me'):
+            return {'principal_id':'person-01','roles':['OPERATOR'],'capabilities':['read','mission_author']}
+        return original(path,token,body)
+    server.upstream=operator_upstream
+    base={
+        'client_request_id':'hui-test-bad-actor',
+        'mission_kind':'AUTHORIZED_PENTEST',
+        'objective_type':'AUTHORIZED_PENTEST',
+        'objective':'Validate the explicitly authorized lab scope and collect evidence.',
+        'success_criteria':['Evidence is recorded'],
+        'budgets':{'max_duration_seconds':600},
+        'required_subsystems':['CTI','PENTEST'],
+    }
+    for bad in ({'governance_actor':''},{'governance_actor':123},{'governance_actor':'x'*121}):
+        r=s.post(url+'/api/human/missions',json={**base,'metadata':bad},headers=headers)
+        assert r.status_code==422
+
+
 def test_bff_human_mission_authoring_requires_capability(web):
     _,url,s,_,_=web
     headers,_=login(web)

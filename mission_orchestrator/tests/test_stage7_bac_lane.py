@@ -518,13 +518,15 @@ def test_server_auto_write_disabled_flag_is_noop(tmp_path, monkeypatch):
 def test_identity_card_hook_routes_identity_card(tmp_path, monkeypatch):
     seen = {}
 
-    def _fake(service, oid):
+    def _fake(service, oid, **k):
         seen["oid"] = oid
+        seen["source"] = k.get("source")
         return {"bac_lane": "RUNNING_WRITE_TIER"}
     monkeypatch.setattr(bl, "maybe_server_auto_write", _fake)
     card = {"binding": {"primitive_id": "authz-identity:ident-7"}, "orchestration_id": OID}
     out = bl.maybe_server_auto_write_on_identity_card(_svc(tmp_path), card)
     assert out["bac_lane"] == "RUNNING_WRITE_TIER" and seen["oid"] == OID
+    assert seen["source"] == bl.SRC_IDENTITY_APPROVAL
 
 
 def test_identity_card_hook_ignores_non_identity_card(tmp_path, monkeypatch):
@@ -541,6 +543,74 @@ def test_identity_card_hook_ignores_empty_orchestration(tmp_path, monkeypatch):
                         lambda *a, **k: pytest.fail("must not fire without a bound orchestration"))
     card = {"binding": {"primitive_id": "authz-identity:ident-7"}, "orchestration_id": ""}
     assert bl.maybe_server_auto_write_on_identity_card(_svc(tmp_path), card) is None
+
+
+# ---------- durable auto-trigger ledger (survives restart) ----------
+def test_autowrite_ledger_latches_only_on_launch(tmp_path):
+    repo = BacLaneRepository(bac_lane_sidecar_path_for(str(tmp_path / "pentest_subsystem.db")))
+    # a not-ready attempt is recorded but does NOT latch (retries stay possible)
+    repo.mark_autowrite_trigger(orchestration_id=OID, mission_id="m", target_origin=ORIGIN,
+                                outcome="NEEDS_IDENTITIES", candidates=0, source="running_sweep")
+    assert repo.autowrite_launched(OID) is False
+    # a launch latches
+    repo.mark_autowrite_trigger(orchestration_id=OID, mission_id="m", target_origin=ORIGIN,
+                                outcome="RUNNING_WRITE_TIER", candidates=2, source="running_sweep")
+    assert repo.autowrite_launched(OID) is True
+    rec = repo.get_autowrite_trigger(OID)
+    assert rec["outcome"] == "RUNNING_WRITE_TIER" and rec["candidates"] == 2 and rec["launched"] == 1
+    # a later not-ready attempt must NOT un-latch the launched row
+    repo.mark_autowrite_trigger(orchestration_id=OID, mission_id="m", target_origin=ORIGIN,
+                                outcome="BLOCKED", candidates=0, source="identity_approval")
+    assert repo.autowrite_launched(OID) is True
+    assert repo.get_autowrite_trigger(OID)["outcome"] == "RUNNING_WRITE_TIER"
+
+
+def test_server_auto_write_records_and_persists_across_restart(tmp_path, monkeypatch):
+    calls = _patch_auto_write(monkeypatch, approved=2)
+    svc = _svc(tmp_path)
+    out = bl.maybe_server_auto_write(svc, OID, source="running_sweep")
+    assert out["bac_lane"] == "RUNNING_WRITE_TIER" and len(calls) == 1
+    # durable ledger row written
+    repo = BacLaneRepository(bac_lane_sidecar_path_for(str(tmp_path / "pentest_subsystem.db")))
+    assert repo.autowrite_launched(OID) is True
+    assert repo.get_autowrite_trigger(OID)["source"] == "running_sweep"
+    # simulate a RESTART: in-process cache gone, but the DB latch still blocks a re-trigger
+    bl._SERVER_AUTO_WRITE_FIRED.clear()
+    out2 = bl.maybe_server_auto_write(svc, OID, source="running_sweep")
+    assert out2["bac_lane"] == "ALREADY_FIRED" and len(calls) == 1   # never re-planned
+
+
+# ---------- running-mission sweep (startup / tick) ----------
+class _SweepService(_Service):
+    def __init__(self, path, orchestrations):
+        super().__init__(path)
+        self._orchestrations = orchestrations
+
+    def list_agentic_orchestrations(self, *, orchestration_status=None, limit=100):
+        assert orchestration_status == "ACTIVE"
+        return list(self._orchestrations)
+
+
+def test_sweep_fires_only_in_module_running_missions(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(bl, "maybe_server_auto_write",
+                        lambda service, oid, **k: seen.append(oid) or {"bac_lane": "RUNNING_WRITE_TIER"})
+
+    class _Repo2:
+        def latest(self, oid):                       # oid-A is in the module, oid-B is not
+            return {"status": "COMPLETED"} if oid == "oid-A" else None
+    monkeypatch.setattr(bl, "_lane_repo", lambda db: _Repo2())
+    svc = _SweepService(tmp_path / "pentest_subsystem.db",
+                        [{"orchestration_id": "oid-A"}, {"orchestration_id": "oid-B"}, {}])
+    out = bl.sweep_bac_autowrite(svc)
+    assert seen == ["oid-A"]                          # only the in-module running mission fired
+    assert out["swept"] == 1 and out["launched"] == 1
+    assert out["by_outcome"]["RUNNING_WRITE_TIER"] == 1
+
+
+def test_sweep_no_orchestration_source_is_safe(tmp_path):
+    out = bl.sweep_bac_autowrite(_svc(tmp_path))      # _Service has no list_agentic_orchestrations
+    assert out["bac_lane"] == "NO_ORCHESTRATIONS" and out["swept"] == 0
 
 
 if __name__ == "__main__":

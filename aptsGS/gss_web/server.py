@@ -225,6 +225,11 @@ class Handler(BaseHTTPRequestHandler):
                 metadata = body.get('metadata') or {}
                 if not isinstance(success, list) or not isinstance(budgets, dict) or not isinstance(metadata, dict):
                     return self.reply(422, {'detail':'success_criteria must be an array; budgets and metadata must be objects'})
+                if 'governance_actor' in metadata:
+                    actor = metadata.get('governance_actor')
+                    if not isinstance(actor, str) or not actor.strip() or len(actor.strip()) > 120:
+                        return self.reply(422, {'detail':'governance_actor must be a non-empty string up to 120 characters'})
+                    metadata = {**metadata, 'governance_actor': actor.strip()}
                 client_request_id = str(body.get('client_request_id') or ('hui-'+secrets.token_hex(12)))
                 if not re.fullmatch(r'[A-Za-z0-9_.:-]{3,128}', client_request_id):
                     return self.reply(422, {'detail':'client_request_id has invalid format'})
