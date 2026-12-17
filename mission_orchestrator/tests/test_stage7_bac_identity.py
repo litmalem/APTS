@@ -233,6 +233,33 @@ def test_revoke_deletes_vault_and_marks_revoked(tmp_path):
         vault.get(rec["credential_ref"])
 
 
+def test_delete_purges_vault_and_removes_record(tmp_path):
+    svc, repo = _svc(tmp_path)
+    vault = InMemoryVault()
+    rec = svc.upsert({
+        "label": "juice-admin", "target_origin": _ORIGIN, "role_label": "admin",
+        "role_rank": 2, "credential_kind": "PASSWORD", "auth_recipe": _JSON_BEARER,
+        "username": "admin@juice-sh.op", "password": _PASSWORD,
+    }, vault=vault)
+    iid = rec["identity_id"]
+    out = svc.delete(iid, vault=vault)
+    assert out["deleted"] is True and out["identity_id"] == iid
+    # unlike revoke, the record is GONE from the sidecar entirely…
+    assert not repo.exists(iid)
+    with pytest.raises(KeyError):
+        repo.get(iid)
+    assert svc.list() == []
+    # …and the vault secret is purged.
+    with pytest.raises(CredentialVaultError):
+        vault.get(rec["credential_ref"])
+
+
+def test_delete_missing_identity_is_idempotent_noop(tmp_path):
+    svc, _ = _svc(tmp_path)
+    out = svc.delete("ident-" + "0" * 16, vault=InMemoryVault())
+    assert out["deleted"] is False and out["reason"] == "not_found"
+
+
 if __name__ == "__main__":
     import pytest as _pt
     raise SystemExit(_pt.main([__file__, "-q"]))

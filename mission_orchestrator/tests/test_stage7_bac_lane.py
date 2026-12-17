@@ -67,11 +67,11 @@ def _idents(n):
 
 @pytest.fixture(autouse=True)
 def _clear():
-    for s in (bl._INFLIGHT, bl._ORIGIN_LOCKS):
+    for s in (bl._INFLIGHT, bl._ORIGIN_LOCKS, bl._SERVER_AUTO_WRITE_FIRED):
         s.clear()
     bl._GATEWAYS.clear()
     yield
-    for s in (bl._INFLIGHT, bl._ORIGIN_LOCKS):
+    for s in (bl._INFLIGHT, bl._ORIGIN_LOCKS, bl._SERVER_AUTO_WRITE_FIRED):
         s.clear()
     bl._GATEWAYS.clear()
 
@@ -91,6 +91,138 @@ def test_applicability_signals():
     kinds = {s["kind"] for s in out["signals"]}
     assert out["applicable"] and {"ac_hypothesis", "object_reference_params",
                                   "principal_differential"} <= kinds
+
+
+# --------------------------- login-recipe synthesis (pure) ------------------
+_DVNA_LOGIN_HTML = """
+<html><body>
+<form id="login" name="login" action="/login" method="post">
+  <input type="text" name="username" value="" id="login_login" placeholder="Enter login" />
+  <input type="password" name="password" id="login_password" placeholder="Enter password" />
+  <input type="submit" value="Submit" id="login_0" />
+</form>
+</body></html>
+"""
+
+
+def test_synthesize_login_recipe_from_dvna_form():
+    r = bl.synthesize_login_recipe(_DVNA_LOGIN_HTML, base="http://127.0.0.1:9091",
+                                   login_path="/login", cookie_names=["connect.sid"])
+    assert r["kind"] == "FORM_COOKIE"
+    assert r["username_field"] == "username" and r["password_field"] == "password"
+    assert r["session_cookie_names"] == ["connect.sid"]
+    assert r["login_post_url"] == "http://127.0.0.1:9091/login"
+    assert r["success_check"] == "not_redirect_to:http://127.0.0.1:9091/login"
+    assert "csrf_field_regex" not in r  # DVNA has no CSRF field
+    # and the synthesized recipe is a valid, normalizable recipe
+    from pentest_subsystem import authz_identity_contract as idc
+    norm = idc.normalize_auth_recipe(r, target_origin="http://127.0.0.1:9091")
+    assert norm["username_field"] == "username"
+
+
+def test_synthesize_captures_csrf_hidden_field():
+    html = ('<form action="/users/sign_in" method="post">'
+            '<input name="email" type="email">'
+            '<input name="password" type="password">'
+            '<input name="authenticity_token" type="hidden" value="x">'
+            '<input type="submit"></form>')
+    r = bl.synthesize_login_recipe(html, base="http://127.0.0.1:8080", login_path="/login",
+                                   cookie_names=["_session_id"])
+    assert r["username_field"] == "email"
+    assert r["csrf_field_regex"] == "authenticity_token"
+    assert r["login_post_url"] == "http://127.0.0.1:8080/users/sign_in"
+
+
+def test_synthesize_returns_none_without_password_form():
+    assert bl.synthesize_login_recipe("<html><body>no form here</body></html>",
+                                      base="http://127.0.0.1:3000", login_path="/login",
+                                      cookie_names=[]) is None
+
+
+def test_probe_login_recipe_uses_injected_transport_loopback():
+    # A fake loopback transport returns DVNA's login page for GET /login.
+    def fake(desc):
+        url = desc["url"]
+        if url.endswith("/login"):
+            return {"status_code": 200, "headers": {"location": None,
+                    "set_cookie_names": ["connect.sid"]}, "body_text": _DVNA_LOGIN_HTML}
+        return {"status_code": 302, "headers": {"location": "/login", "set_cookie_names": []},
+                "body_text": ""}
+    r = bl.probe_login_recipe("http://127.0.0.1:9091", transport=fake)
+    assert r and r["kind"] == "FORM_COOKIE" and r["password_field"] == "password"
+
+
+# --------------------------- lab-preset persistence -------------------------
+def test_suggest_stores_preset_then_reuses_it(tmp_path):
+    svc = _svc(tmp_path)
+    calls = {"n": 0}
+
+    def fake(desc):
+        calls["n"] += 1
+        if desc["url"].endswith("/login"):
+            return {"status_code": 200, "headers": {"location": None,
+                    "set_cookie_names": ["connect.sid"]}, "body_text": _DVNA_LOGIN_HTML}
+        return {"status_code": 404, "headers": {"location": None, "set_cookie_names": []},
+                "body_text": ""}
+
+    out = bl.suggest_and_store_lab_preset(svc, "http://127.0.0.1:9091", transport=fake)
+    assert out["saved"] is True and out["source"] == "auto_probe"
+    assert out["recipe"]["username_field"] == "username"
+    probed_once = calls["n"]
+    # second call for the same origin returns the STORED preset without probing again
+    out2 = bl.suggest_and_store_lab_preset(svc, "http://127.0.0.1:9091", transport=fake)
+    assert out2["saved"] is True and out2["source"] == "auto_probe"
+    assert calls["n"] == probed_once  # no re-probe
+    assert bl.lab_preset_repo(svc).get("http://127.0.0.1:9091")["recipe"]["password_field"] == "password"
+
+
+def test_save_and_list_lab_preset(tmp_path):
+    svc = _svc(tmp_path)
+    recipe = {"kind": "FORM_COOKIE", "login_page_url": "http://127.0.0.1:9091/login",
+              "login_post_url": "http://127.0.0.1:9091/login", "username_field": "username",
+              "password_field": "password", "session_cookie_names": ["connect.sid"],
+              "success_check": "not_redirect_to:http://127.0.0.1:9091/login"}
+    bl.save_lab_preset(svc, "http://127.0.0.1:9091", label="DVNA", kind="FORM_COOKIE", recipe=recipe)
+    rows = bl.lab_preset_repo(svc).list()
+    assert len(rows) == 1 and rows[0]["label"] == "DVNA" and rows[0]["source"] == "operator"
+
+
+# --------------------------- preset identify (pure) -------------------------
+def test_identify_preset_juice_on_nonstandard_port():
+    # A Juice Shop served on :9091 (not the default :3000) is recognised by its surface, not its
+    # port — here an endpoint discovery carrying /rest/user/login — with NO new target I/O.
+    enum = {"endpoint_discoveries": [{"path": "/rest/user/login", "method": "POST"}]}
+    inp = {"target": {"target_type": "URL", "target_value": "http://127.0.0.1:9091"},
+           "enum_output": enum, "orchestration_id": OID}
+    assert bl.identify_preset(None, OID, load_inputs=lambda s, o: inp) == "juice"
+
+
+def test_identify_preset_juice_from_form_action():
+    enum = {"forms": [{"action": "/rest/user/login", "fields": ["email", "password"]}]}
+    inp = {"target": {"target_type": "URL", "target_value": "http://127.0.0.1:9091"},
+           "enum_output": enum, "orchestration_id": OID}
+    assert bl.identify_preset(None, OID, load_inputs=lambda s, o: inp) == "juice"
+
+
+def test_identify_preset_dvwa_from_target_path():
+    # DVWA is mounted under a /dvwa path; the mission target itself carries the signature.
+    inp = {"target": {"target_type": "URL", "target_value": "http://127.0.0.1:8080/dvwa/"},
+           "enum_output": {}, "orchestration_id": OID}
+    assert bl.identify_preset(None, OID, load_inputs=lambda s, o: inp) == "dvwa"
+
+
+def test_identify_preset_unknown_target_is_none():
+    enum = {"endpoint_discoveries": [{"path": "/api/widgets", "method": "GET"}]}
+    inp = {"target": {"target_type": "URL", "target_value": "http://127.0.0.1:7000"},
+           "enum_output": enum, "orchestration_id": OID}
+    assert bl.identify_preset(None, OID, load_inputs=lambda s, o: inp) is None
+
+
+def test_identify_preset_swallows_inputs_error():
+    # A failure to load inputs must degrade to None (generic template stands), never propagate.
+    def _boom(s, o):
+        raise RuntimeError("inputs down")
+    assert bl.identify_preset(None, OID, load_inputs=_boom) is None
 
 
 # --------------------------- status machine ---------------------------------
@@ -304,6 +436,111 @@ def test_request_run_forwards_seed_endpoints_to_worker(tmp_path):
     fn, args = rec.calls[0]
     assert fn is bl._run_campaign_after_approval
     assert ["/rest/user/1", "/api/Feedbacks/1"] in args          # threaded to the after-approval worker
+
+
+# ---------- server-side (panel-independent) WRITE-tier auto-write trigger ----------
+# The panel fires plan -> request-L3 -> launch on mission-bind when >=MIN_IDENTITIES identities
+# are APPROVED, but only with the page open. maybe_server_auto_write runs the SAME thing from the
+# L3 decision seam / exploitation-finalize so it works with NO page open. Fail-closed glue over
+# auto_write; mints nothing. These tests isolate the new gating by injecting its collaborators.
+def _patch_auto_write(monkeypatch, *, approved, pending=(), auto_out=None):
+    """Make maybe_server_auto_write's dependencies deterministic. Returns the recorded
+    auto_write call list so a test can assert whether (and with what) it fired."""
+    calls = []
+    monkeypatch.setattr(bl, "_resolve_campaign_target",
+                        lambda s, o, f: {"target_type": "URL", "target_value": ORIGIN})
+    monkeypatch.setattr(bl, "_authenticated_identities",
+                        lambda db, origin, *a, **k: _idents(approved))
+    monkeypatch.setattr(bl, "_pending_write_cards", lambda db, oid: list(pending))
+
+    class _IdSvc:
+        def reconcile_pending(self, *, l3_repo):
+            return []
+    monkeypatch.setattr(bl, "_identity_service", lambda db: _IdSvc())
+
+    def _fake_auto(service, oid, target, **kw):
+        calls.append({"oid": oid, "target": dict(target)})
+        return dict(auto_out or {"bac_lane": "RUNNING_WRITE_TIER", "candidates": 1, "cards": []})
+    monkeypatch.setattr(bl, "auto_write", _fake_auto)
+    return calls
+
+
+def test_server_auto_write_fires_when_identities_ready(tmp_path, monkeypatch):
+    calls = _patch_auto_write(monkeypatch, approved=2)
+    out = bl.maybe_server_auto_write(_svc(tmp_path), OID)
+    assert out["bac_lane"] == "RUNNING_WRITE_TIER"
+    assert len(calls) == 1 and calls[0]["oid"] == OID
+    assert calls[0]["target"]["target_value"] == ORIGIN   # bare origin = panel target_origin
+
+
+def test_server_auto_write_needs_two_identities_no_fire(tmp_path, monkeypatch):
+    calls = _patch_auto_write(monkeypatch, approved=1)     # < MIN_IDENTITIES
+    out = bl.maybe_server_auto_write(_svc(tmp_path), OID)
+    assert out["bac_lane"] == "NEEDS_IDENTITIES" and out["identities_approved"] == 1
+    assert calls == []                                     # auto_write NOT called — fail-closed
+
+
+def test_server_auto_write_one_shot_after_launch(tmp_path, monkeypatch):
+    calls = _patch_auto_write(monkeypatch, approved=2)
+    svc = _svc(tmp_path)
+    assert bl.maybe_server_auto_write(svc, OID)["bac_lane"] == "RUNNING_WRITE_TIER"
+    out2 = bl.maybe_server_auto_write(svc, OID)            # a later identity approval re-enters
+    assert out2["bac_lane"] == "ALREADY_FIRED"
+    assert len(calls) == 1                                 # launched once, never re-planned
+
+
+def test_server_auto_write_dedupes_pending_cards(tmp_path, monkeypatch):
+    calls = _patch_auto_write(monkeypatch, approved=2,
+                              pending=[{"approval_id": "a1", "action_class": bl.ACTION_CLASS_STATE_MUTATION}])
+    out = bl.maybe_server_auto_write(_svc(tmp_path), OID)
+    assert out["bac_lane"] == "ALREADY_PENDING"
+    assert calls == []                                     # cards already await approval — none re-created
+
+
+def test_server_auto_write_retries_after_blocked_not_armed(tmp_path, monkeypatch):
+    # auto_write returns BLOCKED when the WRITE class is not ARMED: the one-shot must NOT latch,
+    # so a later approval (after a human arms + approves) can still fire it.
+    calls = _patch_auto_write(monkeypatch, approved=2, auto_out={"bac_lane": "BLOCKED", "reason": "not armed"})
+    svc = _svc(tmp_path)
+    assert bl.maybe_server_auto_write(svc, OID)["bac_lane"] == "BLOCKED"
+    assert OID not in bl._SERVER_AUTO_WRITE_FIRED
+    assert bl.maybe_server_auto_write(svc, OID)["bac_lane"] == "BLOCKED"
+    assert len(calls) == 2                                 # retried (guard not latched on BLOCKED)
+
+
+def test_server_auto_write_disabled_flag_is_noop(tmp_path, monkeypatch):
+    calls = _patch_auto_write(monkeypatch, approved=2)
+    monkeypatch.setattr(bl, "bac_lane_enabled", lambda explicit=None: False)
+    out = bl.maybe_server_auto_write(_svc(tmp_path), OID)
+    assert out["bac_lane"] == "DISABLED_FLAG" and calls == []
+
+
+def test_identity_card_hook_routes_identity_card(tmp_path, monkeypatch):
+    seen = {}
+
+    def _fake(service, oid):
+        seen["oid"] = oid
+        return {"bac_lane": "RUNNING_WRITE_TIER"}
+    monkeypatch.setattr(bl, "maybe_server_auto_write", _fake)
+    card = {"binding": {"primitive_id": "authz-identity:ident-7"}, "orchestration_id": OID}
+    out = bl.maybe_server_auto_write_on_identity_card(_svc(tmp_path), card)
+    assert out["bac_lane"] == "RUNNING_WRITE_TIER" and seen["oid"] == OID
+
+
+def test_identity_card_hook_ignores_non_identity_card(tmp_path, monkeypatch):
+    monkeypatch.setattr(bl, "maybe_server_auto_write",
+                        lambda *a, **k: pytest.fail("must not fire for a non-identity card"))
+    # a WRITE card (or any other class) must leave the generic approval plane untouched
+    for pid in ("authz-write:cand-1", "authz-campaign", ""):
+        card = {"binding": {"primitive_id": pid}, "orchestration_id": OID}
+        assert bl.maybe_server_auto_write_on_identity_card(_svc(tmp_path), card) is None
+
+
+def test_identity_card_hook_ignores_empty_orchestration(tmp_path, monkeypatch):
+    monkeypatch.setattr(bl, "maybe_server_auto_write",
+                        lambda *a, **k: pytest.fail("must not fire without a bound orchestration"))
+    card = {"binding": {"primitive_id": "authz-identity:ident-7"}, "orchestration_id": ""}
+    assert bl.maybe_server_auto_write_on_identity_card(_svc(tmp_path), card) is None
 
 
 if __name__ == "__main__":
