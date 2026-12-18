@@ -613,5 +613,43 @@ def test_sweep_no_orchestration_source_is_safe(tmp_path):
     assert out["bac_lane"] == "NO_ORCHESTRATIONS" and out["swept"] == 0
 
 
+def test_read_sweep_fires_only_in_module_running_missions(tmp_path, monkeypatch):
+    seen = []
+    # READ sweep delegates to maybe_run_bac_lane (keeps every gate); stub it to observe dispatch.
+    monkeypatch.setattr(bl, "maybe_run_bac_lane",
+                        lambda service, oid, **k: seen.append(oid) or {"bac_lane": "LAUNCHED"})
+
+    class _Repo2:
+        def latest(self, oid):                       # oid-A is in the module, oid-B is not
+            return {"status": "DRY_RUN_MATRIX"} if oid == "oid-A" else None
+    monkeypatch.setattr(bl, "_lane_repo", lambda db: _Repo2())
+    svc = _SweepService(tmp_path / "pentest_subsystem.db",
+                        [{"orchestration_id": "oid-A"}, {"orchestration_id": "oid-B"}, {}])
+    out = bl.sweep_bac_read_tier(svc)
+    assert seen == ["oid-A"]                          # only the in-module running mission fired
+    assert out["swept"] == 1 and out["launched"] == 1
+    assert out["by_outcome"]["LAUNCHED"] == 1
+
+
+def test_read_sweep_counts_non_launched_without_minting(tmp_path, monkeypatch):
+    # A swept mission with no authorization stays DRY_RUN: swept, but never counted as launched.
+    monkeypatch.setattr(bl, "maybe_run_bac_lane",
+                        lambda service, oid, **k: {"bac_lane": "DRY_RUN_MATRIX"})
+
+    class _Repo2:
+        def latest(self, oid):
+            return {"status": "DRY_RUN_MATRIX"}
+    monkeypatch.setattr(bl, "_lane_repo", lambda db: _Repo2())
+    svc = _SweepService(tmp_path / "pentest_subsystem.db", [{"orchestration_id": "oid-A"}])
+    out = bl.sweep_bac_read_tier(svc)
+    assert out["swept"] == 1 and out["launched"] == 0
+    assert out["by_outcome"]["DRY_RUN_MATRIX"] == 1
+
+
+def test_read_sweep_no_orchestration_source_is_safe(tmp_path):
+    out = bl.sweep_bac_read_tier(_svc(tmp_path))      # _Service has no list_agentic_orchestrations
+    assert out["bac_lane"] == "NO_ORCHESTRATIONS" and out["swept"] == 0
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
