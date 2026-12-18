@@ -425,7 +425,7 @@ def _run_reset(plan_id, selection):
   if failed: raise RuntimeError('Tidak semua proses yang dikelola panel berhenti: '+', '.join(x.get('module','?') for x in failed))
   backup=Path(module_config('mission')['root']).resolve()/'backups'/('reset-ui-'+time.strftime('%Y%m%d-%H%M%S'))
   result=subprocess.run(_reset_command(backup_root=backup,selection=selection),cwd=str(module_config('gss')['root']),
-                        env=_reset_environment(),capture_output=True,text=True,timeout=900,shell=False)
+                        env=_reset_environment(),capture_output=True,text=True,timeout=1800,shell=False)
   with RESET_LOCK:
    RESET_STATE.update(status='succeeded' if result.returncode==0 else 'failed',updated_at=time.strftime('%Y-%m-%d %H:%M:%S'),
                       result={'backup':str(backup),'managed_services_stop':stopped},

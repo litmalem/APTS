@@ -58,7 +58,12 @@ def reset_sqlite(path, backup, only_jobs=False, preview=False, enabled=True):
     finally: c.close()
 
 
-def _run_vulndesk(python, root, args):
+# Previews are a handful of COUNT queries and stay quick; backup (prepare) and
+# delete (apply) stream whole CTI tables, so they get a generous ceiling. 180s
+# was too tight and made large-database backups time out mid-dump.
+VULNDESK_TIMEOUT=1200
+
+def _run_vulndesk(python, root, args, timeout=VULNDESK_TIMEOUT):
     script=pathlib.Path(__file__).with_name('reset_vulndesk.py')
     root=pathlib.Path(root).resolve()
     if not (root/'db.py').is_file() or not (root/'config.py').is_file():
@@ -66,7 +71,7 @@ def _run_vulndesk(python, root, args):
     env=os.environ.copy()
     existing=env.get('PYTHONPATH','').strip()
     env['PYTHONPATH']=str(root)+(os.pathsep+existing if existing else '')
-    result=subprocess.run([str(python),str(script),*args],cwd=str(root),env=env,capture_output=True,text=True,timeout=180)
+    result=subprocess.run([str(python),str(script),*args],cwd=str(root),env=env,capture_output=True,text=True,timeout=timeout)
     if result.returncode: raise RuntimeError('Vulndesk reset helper failed: '+(result.stderr or result.stdout)[-1200:])
     try: return json.loads(result.stdout.strip().splitlines()[-1])
     except Exception as exc: raise RuntimeError('Vulndesk helper returned an invalid report') from exc
@@ -215,13 +220,15 @@ def main():
         backup_governance(conn,gov_backend,backup)
         for i,(f,_) in enumerate(paths):
             src=sqlite3.connect(str(f)); dst=sqlite3.connect(str(backup/(str(i)+'-'+f.name))); src.backup(dst); dst.close(); src.close()
-        vulndesk_backup=_run_vulndesk(a.vulndesk_python,a.vulndesk_root,['--prepare-backup-dir',str(backup)])
+        # Back up exactly the Vulndesk tables/uploads that apply() will delete,
+        # so the dump is no larger than the delete scope and matches it.
+        vd_selection=json.dumps({'delete_database':selection['vulndesk'],'delete_uploads':selection['vulndesk_uploads'],'delete_cti_enrichment':selection['cti_enrichment']},separators=(',',':'))
+        vulndesk_backup=_run_vulndesk(a.vulndesk_python,a.vulndesk_root,['--prepare-backup-dir',str(backup),'--selection-json',vd_selection])
         report={}
         for i,(f,jobs) in enumerate(paths):
             report[str(f)]=reset_sqlite(f,backup/(str(i)+'-'+f.name),jobs,enabled=str(f) in selected_dbs)
         selected_gov=GOV if selection['gss'] else []
         reset_governance(conn,gov_backend,selected_gov)
-        vd_selection=json.dumps({'delete_database':selection['vulndesk'],'delete_uploads':selection['vulndesk_uploads'],'delete_cti_enrichment':selection['cti_enrichment']},separators=(',',':'))
         report['vulndesk']=_run_vulndesk(a.vulndesk_python,a.vulndesk_root,['--apply-backup-dir',str(backup),'--selection-json',vd_selection])
         report['vulndesk_backup']=vulndesk_backup
         report['governance_selected']=selected_gov

@@ -75,7 +75,69 @@ def preview() -> dict:
             "uploaded_files": len(files), "uploaded_bytes": size}
 
 
-def _backup(conn, tables: list[str], target: Path) -> None:
+# Batch defaults. A batch is flushed when it reaches BACKUP_MAX_ROWS rows or
+# when adding the next row would push it past BACKUP_MAX_BYTES, whichever comes
+# first. The byte cap keeps each restored INSERT under MySQL's default
+# max_allowed_packet even when a row carries a large CTI JSON blob: an oversized
+# row simply becomes its own single-row statement, as before this change.
+BACKUP_MAX_ROWS = 500
+BACKUP_MAX_BYTES = 4 * 1024 * 1024
+
+
+def _batched_insert_statements(prefix: str, groups, max_rows: int, max_bytes: int):
+    """Yield one extended INSERT statement string per flushed batch.
+
+    `groups` is an iterable of already-rendered "(v1,v2,...)" value strings.
+    Batching many small rows into one `INSERT ... VALUES (..),(..)` statement
+    is what makes the dump fast: it removes the per-row statement prefix and the
+    per-row Python/write overhead that made the old row-by-row dump exceed the
+    reset timeout on large CTI tables.
+    """
+    batch: list[str] = []
+    batch_bytes = 0
+    for group in groups:
+        if batch and (len(batch) >= max_rows or batch_bytes + len(group) + 1 > max_bytes):
+            yield prefix + ",".join(batch) + ";\n"
+            batch = []
+            batch_bytes = 0
+        batch.append(group)
+        batch_bytes += len(group) + 1
+    if batch:
+        yield prefix + ",".join(batch) + ";\n"
+
+
+def _row_value_groups(cursor, placeholder: str, fetch_size: int):
+    """Stream rows with fetchmany and render each as a mogrified value group.
+
+    Streaming avoids loading a whole (possibly huge) table into memory the way
+    the old fetchall() did.
+    """
+    while True:
+        rows = cursor.fetchmany(fetch_size)
+        if not rows:
+            break
+        for row in rows:
+            group = cursor.mogrify(placeholder, row)
+            yield group.decode("utf-8") if isinstance(group, bytes) else group
+
+
+def _tables_for_selection(available: list[str], selection: dict | None) -> list[str]:
+    """Tables to back up for a given delete selection.
+
+    Mirrors apply()'s delete scope exactly, so the backup covers precisely the
+    rows that will be removed. selection=None keeps the legacy behaviour of
+    backing up every present operational table.
+    """
+    if selection is None:
+        return list(available)
+    delete_database = bool(selection.get("delete_database", False))
+    delete_enrichment = bool(selection.get("delete_cti_enrichment", delete_database))
+    return [name for name in available
+            if (delete_enrichment if name in ENRICHMENT_TABLES else delete_database)]
+
+
+def _backup(conn, tables: list[str], target: Path,
+            *, max_rows: int = BACKUP_MAX_ROWS, max_bytes: int = BACKUP_MAX_BYTES) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     raw = conn.connection.driver_connection
     cursor = raw.cursor()
@@ -88,33 +150,36 @@ def _backup(conn, tables: list[str], target: Path) -> None:
                 out.write("DROP TABLE IF EXISTS " + _quote(table) + ";\n" + ddl + ";\n")
                 cursor.execute("SELECT * FROM " + _quote(table))
                 columns = len(cursor.description or ())
-                for row in cursor.fetchall():
-                    values = ",".join(["%s"] * columns)
-                    statement = cursor.mogrify(
-                        "INSERT INTO " + _quote(table) + " VALUES (" + values + ");", row
-                    )
-                    out.write((statement.decode("utf-8") if isinstance(statement, bytes) else statement) + "\n")
+                placeholder = "(" + ",".join(["%s"] * columns) + ")"
+                prefix = "INSERT INTO " + _quote(table) + " VALUES "
+                for statement in _batched_insert_statements(
+                        prefix, _row_value_groups(cursor, placeholder, max_rows), max_rows, max_bytes):
+                    out.write(statement)
             out.write("SET FOREIGN_KEY_CHECKS=1;\n")
     finally:
         cursor.close()
 
 
-def prepare(backup_dir: Path) -> dict:
+def prepare(backup_dir: Path, selection: dict | None = None) -> dict:
     engine, config = _load()
     backup_dir.mkdir(parents=True, exist_ok=True)
+    delete_uploads = True if selection is None else bool(selection.get("delete_uploads", False))
     with engine.connect() as conn:
-        tables = _present_tables(conn)
+        available = _present_tables(conn)
+        backup_tables = _tables_for_selection(available, selection)
         counts = [{"table": name, "rows": int(conn.exec_driver_sql(
-            f"SELECT COUNT(*) FROM {_quote(name)}").scalar_one())} for name in tables]
+            f"SELECT COUNT(*) FROM {_quote(name)}").scalar_one())} for name in backup_tables]
         db_backup = backup_dir / "vulndesk-operational-before.sql"
-        _backup(conn, tables, db_backup)
+        _backup(conn, backup_tables, db_backup)
     root, files, size = _file_inventory(config)
+    backup_files = bool(files) and delete_uploads
     file_backup = backup_dir / "vulndesk-dataset-uploads"
-    if files:
+    if backup_files:
         shutil.copytree(root, file_backup, dirs_exist_ok=False)
     return {"tables": counts, "backup_sql": str(db_backup),
-            "backup_files": str(file_backup) if files else None,
-            "uploaded_files": len(files), "uploaded_bytes": size}
+            "backup_files": str(file_backup) if backup_files else None,
+            "uploaded_files": len(files) if delete_uploads else 0,
+            "uploaded_bytes": size if delete_uploads else 0}
 
 
 def apply(backup_dir: Path, selection: dict | None = None) -> dict:
@@ -199,7 +264,7 @@ def main() -> None:
             parser.error("--selection-json must be valid JSON")
         if not isinstance(selection, dict) or set(selection) - {"delete_database", "delete_uploads", "delete_cti_enrichment"}:
             parser.error("--selection-json has an invalid shape")
-    result = preview() if args.preview else prepare(args.prepare_backup_dir.resolve()) if args.prepare_backup_dir else apply(args.apply_backup_dir.resolve(), selection)
+    result = preview() if args.preview else prepare(args.prepare_backup_dir.resolve(), selection) if args.prepare_backup_dir else apply(args.apply_backup_dir.resolve(), selection)
     print(json.dumps(result, ensure_ascii=False))
 
 
