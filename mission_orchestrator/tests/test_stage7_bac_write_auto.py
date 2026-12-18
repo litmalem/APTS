@@ -252,5 +252,30 @@ def test_auto_write_origin_busy_blocked_mints_nothing(tmp_path, monkeypatch):
     assert out["cards"] == []
 
 
+def test_server_auto_write_drives_two_step_reassign_preset(tmp_path, monkeypatch):
+    """The panel-independent server auto-write has no operator to pick a preset; it must drive
+    the two-step create-then-reassign technique (the only one that solves the Juice POST-refused
+    shape), NOT the single-request default that merely 401s cross-owner."""
+    svc = _Service(tmp_path / "mission.db")
+    origin = "http://127.0.0.1:3000"
+    bl._SERVER_AUTO_WRITE_FIRED.discard(OID)   # durable one-shot cache is module-level
+    monkeypatch.setattr(bl, "bac_lane_enabled", lambda *_a, **_k: True)
+    monkeypatch.setattr(bl, "_resolve_campaign_target", lambda *a, **k: {"target_value": origin})
+    monkeypatch.setattr(bl, "_authenticated_identities",
+                        lambda *a, **k: [{"identity_id": "i1"}, {"identity_id": "i2"}])
+    monkeypatch.setattr(bl, "_pending_write_cards", lambda *a, **k: [])
+    captured = {}
+
+    def _capture_auto_write(service, oid, target, *, write_seed=None, launcher=None, **kw):
+        captured["write_seed"] = write_seed
+        return {"bac_lane": "RUNNING_WRITE_TIER", "candidates": 1, "cards": []}
+
+    monkeypatch.setattr(bl, "auto_write", _capture_auto_write)
+    out = bl.maybe_server_auto_write(svc, OID, source="unit")
+    assert out["bac_lane"] == "RUNNING_WRITE_TIER", out
+    assert captured["write_seed"] == {"preset": bl.AUTO_WRITE_PRESET}
+    assert bl.AUTO_WRITE_PRESET == "basket_item_reassign"
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))

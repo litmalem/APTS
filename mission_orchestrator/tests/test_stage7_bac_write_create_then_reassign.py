@@ -339,5 +339,51 @@ def test_reassign_unapproved_candidate_sends_nothing(tmp_path, monkeypatch):
         httpd.shutdown()
 
 
+# --------------------------- reversible-first cleanup -----------------------
+class _SecurePutHandler(_Handler):
+    """Same accurate Juice fake, but the per-item UPDATE is PATCHED: PUT /api/BasketItems/:id
+    refuses a cross-owner BasketId (403). So the two-step primitive's create (step A, to the
+    attacker's OWN basket) SUCCEEDS and persists an item, but the reassign (step B) FAILS -> the
+    exploit is REFUTED. The gateway must still UNDO the object step A created (reversible-first)."""
+    def do_PUT(self):
+        if self.path.startswith("/api/BasketItems/"):
+            if self._caller_bid() is None:
+                return self._send(401, b'{"error":"unauth"}')
+            caller = self._caller_bid()
+            body = self._body()
+            if int(body.get("BasketId")) != caller:   # patched: no cross-owner reassign
+                return self._send(403, b'{"error":"forbidden"}')
+        return super().do_PUT()
+
+
+def _app_secure_put():
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _SecurePutHandler)
+    httpd.store = {1: {}, 2: {}}
+    httpd.counter = 5000
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd, f"http://127.0.0.1:{httpd.server_address[1]}", httpd.server_address[1]
+
+
+def test_reassign_refuted_still_rolls_back_the_created_item(tmp_path, monkeypatch):
+    """Reversible-first: when the reassign (step B) is refused, the exploit is REFUTED but the
+    item step A created in the ATTACKER's own basket must NOT leak — the gateway deletes it."""
+    httpd, origin, port = _app_secure_put()
+    try:
+        monkeypatch.setattr(bl._roe, "resolve_exploitation_roe", lambda *a, **k: _roe(port))
+        monkeypatch.setattr(bl, "default_vault", lambda: vault)
+        svc = _Service(tmp_path / "mission.db")
+        idents, vault, _ = _idents_provider(origin)
+        _patch_identities(monkeypatch, idents)
+        target = {"target_type": "URL", "target_value": origin}
+
+        _plan, res = _plan_approve_run(svc, target, "basket_item_reassign", monkeypatch)
+        assert res.get("status") == "COMPLETED", res
+        assert res["summary"]["confirmed"] == 0, res["summary"]        # step B refused -> no proof
+        # the create in step A DID persist mid-run, but reversible-first cleanup deleted it:
+        assert httpd.store[1] == {} and httpd.store[2] == {}, httpd.store
+    finally:
+        httpd.shutdown()
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
