@@ -230,6 +230,25 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(actor, str) or not actor.strip() or len(actor.strip()) > 120:
                         return self.reply(422, {'detail':'governance_actor must be a non-empty string up to 120 characters'})
                     metadata = {**metadata, 'governance_actor': actor.strip()}
+                if 'write_tier_arm_intent' in metadata:
+                    intent = metadata.get('write_tier_arm_intent')
+                    if not isinstance(intent, dict) or set(intent) - {'requested','reason'}:
+                        return self.reply(422, {'detail':'write_tier_arm_intent must be an object with requested (bool) and optional reason (string)'})
+                    if not isinstance(intent.get('requested'), bool):
+                        return self.reply(422, {'detail':'write_tier_arm_intent.requested must be a boolean'})
+                    reason = intent.get('reason', '')
+                    if not isinstance(reason, str) or len(reason) > 500:
+                        return self.reply(422, {'detail':'write_tier_arm_intent.reason must be a string up to 500 characters'})
+                    # An opt-in to arm the WRITE tier records a human governance decision; it
+                    # must carry a responsible actor (recorded as armed_by). Only meaningful
+                    # for a pentest mission — the form intent never mints authorization and the
+                    # BAC Lane still enforces loopback-LAB + per-action L3 before any write.
+                    if intent.get('requested'):
+                        if not isinstance(metadata.get('governance_actor'), str) or not metadata.get('governance_actor').strip():
+                            return self.reply(422, {'detail':'write_tier_arm_intent requires governance_actor (aktor penanggung jawab) to be set'})
+                        if mission_kind != 'AUTHORIZED_PENTEST':
+                            return self.reply(422, {'detail':'write_tier_arm_intent only applies to an AUTHORIZED_PENTEST mission'})
+                    metadata = {**metadata, 'write_tier_arm_intent': {'requested': bool(intent.get('requested')), 'reason': reason.strip()}}
                 client_request_id = str(body.get('client_request_id') or ('hui-'+secrets.token_hex(12)))
                 if not re.fullmatch(r'[A-Za-z0-9_.:-]{3,128}', client_request_id):
                     return self.reply(422, {'detail':'client_request_id has invalid format'})

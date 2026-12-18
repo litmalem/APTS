@@ -337,6 +337,63 @@ def test_bff_human_mission_authoring_rejects_bad_governance_actor(web):
         assert r.status_code==422
 
 
+def test_bff_human_mission_authoring_binds_write_tier_arm_intent(web):
+    server,url,s,_,_=web
+    headers,_=login(web)
+    original=server.upstream
+    def operator_upstream(path,token,body=None):
+        if path.endswith('/console/me'):
+            return {'principal_id':'person-01','roles':['OPERATOR'],'capabilities':['read','mission_author']}
+        return original(path,token,body)
+    server.upstream=operator_upstream
+    body={
+        'client_request_id':'hui-test-arm-intent',
+        'mission_kind':'AUTHORIZED_PENTEST',
+        'objective_type':'AUTHORIZED_PENTEST',
+        'objective':'Validate the explicitly authorized lab scope and collect evidence.',
+        'success_criteria':['Evidence is recorded'],
+        'budgets':{'max_duration_seconds':600},
+        'required_subsystems':['CTI','PENTEST'],
+        'metadata':{'governance_actor':'lit','write_tier_arm_intent':{'requested':True,'reason':'  uji BOLA tulis  '}},
+    }
+    r=s.post(url+'/api/human/missions',json=body,headers=headers)
+    assert r.status_code==200
+    _,payload=server._mission_calls[-1]
+    assert payload['metadata']['write_tier_arm_intent']=={'requested':True,'reason':'uji BOLA tulis'}  # server-owned, trimmed
+
+
+def test_bff_human_mission_authoring_rejects_bad_write_tier_arm_intent(web):
+    server,url,s,_,_=web
+    headers,_=login(web)
+    original=server.upstream
+    def operator_upstream(path,token,body=None):
+        if path.endswith('/console/me'):
+            return {'principal_id':'person-01','roles':['OPERATOR'],'capabilities':['read','mission_author']}
+        return original(path,token,body)
+    server.upstream=operator_upstream
+    base={
+        'client_request_id':'hui-test-bad-arm',
+        'mission_kind':'AUTHORIZED_PENTEST',
+        'objective_type':'AUTHORIZED_PENTEST',
+        'objective':'Validate the explicitly authorized lab scope and collect evidence.',
+        'success_criteria':['Evidence is recorded'],
+        'budgets':{'max_duration_seconds':600},
+        'required_subsystems':['CTI','PENTEST'],
+    }
+    bads=(
+        {'governance_actor':'lit','write_tier_arm_intent':{'requested':'yes'}},        # requested not bool
+        {'governance_actor':'lit','write_tier_arm_intent':{'requested':True,'x':1}},   # unknown field
+        {'governance_actor':'lit','write_tier_arm_intent':{'requested':True,'reason':'x'*501}},  # reason too long
+        {'write_tier_arm_intent':{'requested':True}},                                  # opt-in without governance_actor
+    )
+    for bad in bads:
+        r=s.post(url+'/api/human/missions',json={**base,'metadata':bad},headers=headers)
+        assert r.status_code==422, bad
+    # requested on a non-pentest mission is rejected
+    r=s.post(url+'/api/human/missions',json={**base,'mission_kind':'CTI_DATA_COLLECTION','objective_type':'CTI_DATA_COLLECTION','required_subsystems':['CTI'],'metadata':{'governance_actor':'lit','write_tier_arm_intent':{'requested':True}}},headers=headers)
+    assert r.status_code==422
+
+
 def test_bff_human_mission_authoring_requires_capability(web):
     _,url,s,_,_=web
     headers,_=login(web)
