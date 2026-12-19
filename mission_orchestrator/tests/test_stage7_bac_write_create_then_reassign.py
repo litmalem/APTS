@@ -385,5 +385,59 @@ def test_reassign_refuted_still_rolls_back_the_created_item(tmp_path, monkeypatc
         httpd.shutdown()
 
 
+# ----------------- target-side immutability (noUpdate) -> INDETERMINATE -----
+class _NoUpdatePutHandler(_Handler):
+    """Accurate Juice fake for a HARDENED build: ``BasketItem.BasketId`` carries a Sequelize
+    ``noUpdate`` constraint, so the reassign PUT is rejected 400 (verified live 2026-12-19).
+    Step A (create in the attacker's OWN basket) still 200s and persists; step B's cross-owner
+    reassign is REJECTED by the target's own immutability rule -> the cross-owner write never
+    lands (no state delta). The gateway must report INDETERMINATE (unproven, NOT exploited — the
+    challenge-style detector may flag the attempt, but we never claim CONFIRMED) AND still undo
+    the item step A created (reversible-first)."""
+    def do_PUT(self):
+        if self.path.startswith("/api/BasketItems/"):
+            if self._caller_bid() is None:
+                return self._send(401, b'{"error":"unauth"}')
+            body = self._body()
+            if int(body.get("BasketId")) != self._caller_bid():   # noUpdate: cannot change owner
+                return self._send(400, json.dumps({
+                    "message": "null: `BasketId` cannot be updated due `noUpdate` constraint",
+                    "errors": [{"field": "BasketId",
+                                "message": "`BasketId` cannot be updated due `noUpdate` constraint"}],
+                }).encode())
+        return super().do_PUT()
+
+
+def _app_noupdate_put():
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _NoUpdatePutHandler)
+    httpd.store = {1: {}, 2: {}}
+    httpd.counter = 5000
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd, f"http://127.0.0.1:{httpd.server_address[1]}", httpd.server_address[1]
+
+
+def test_reassign_blocked_by_immutability_is_indeterminate(tmp_path, monkeypatch):
+    """A reassign the TARGET rejects with a noUpdate/immutability 400 is reported INDETERMINATE
+    (not a bare REFUTED): no cross-owner write lands, but the verdict surfaces why. Never
+    CONFIRMED (fail-closed), and the item created in step A is still rolled back."""
+    httpd, origin, port = _app_noupdate_put()
+    try:
+        monkeypatch.setattr(bl._roe, "resolve_exploitation_roe", lambda *a, **k: _roe(port))
+        monkeypatch.setattr(bl, "default_vault", lambda: vault)
+        svc = _Service(tmp_path / "mission.db")
+        idents, vault, _ = _idents_provider(origin)
+        _patch_identities(monkeypatch, idents)
+        target = {"target_type": "URL", "target_value": origin}
+
+        _plan, res = _plan_approve_run(svc, target, "basket_item_reassign", monkeypatch)
+        assert res.get("status") == "COMPLETED", res
+        assert res["summary"]["confirmed"] == 0, res["summary"]          # nothing truly exploited
+        assert res["summary"]["indeterminate"] >= 1, res["summary"]      # noUpdate -> INDETERMINATE
+        assert res["summary"]["refuted"] == 0, res["summary"]            # not a bare REFUTED
+        assert httpd.store[1] == {} and httpd.store[2] == {}, httpd.store  # step-A create undone
+    finally:
+        httpd.shutdown()
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))

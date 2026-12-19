@@ -113,6 +113,15 @@ def sweep(service):
     # Hypothesis (Stage 5.4). Modeling only; no target I/O, no Stage 6, no finding.
     from .mission_cti_hypothesis_correlation import sweep as cti_hypothesis_correlation_sweep
     cti_hypothesis_correlation_sweep(service)
+    # APTS_AUTONOMOUS_EXPLOITATION_HANDOFF (opt-in, OFF by default). Vulnerability
+    # Hypothesis (5.4) -> Attack-Path (5.5) -> Exploitation proposal (5.6) ->
+    # Impact (5.7) projections, then in full mode a plan + request-L3 trigger for
+    # the Stage-6 controlled validation + BAC Lane that STOPS at the human L3
+    # approval. Projection-only hops mint no authority and perform no target I/O;
+    # the Stage-6 leg is read-only/loopback-only and actuates nothing without the
+    # human L3 approval + AL-025 envelope. Replay-safe, fail-closed, non-fatal.
+    from .mission_exploitation_handoff import sweep as exploitation_handoff_sweep
+    exploitation_handoff_sweep(service)
 
 
 def start_worker(service):

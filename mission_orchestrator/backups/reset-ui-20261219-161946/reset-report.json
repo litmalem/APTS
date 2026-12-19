@@ -1,0 +1,88 @@
+{
+  "D:\\APTS\\mission_orchestrator\\data\\mission_orchestrator.db": {
+    "database": "D:\\APTS\\mission_orchestrator\\data\\mission_orchestrator.db",
+    "rows_removed": 84,
+    "selected": true
+  },
+  "D:\\APTS\\mission_orchestrator\\data\\pentest_subsystem.db": {
+    "database": "D:\\APTS\\mission_orchestrator\\data\\pentest_subsystem.db",
+    "rows_removed": 58,
+    "selected": true
+  },
+  "D:\\APTS\\mission_orchestrator\\data\\execution_subsystem.db": {
+    "database": "D:\\APTS\\mission_orchestrator\\data\\execution_subsystem.db",
+    "rows_removed": 68,
+    "selected": true
+  },
+  "D:\\APTS\\mission_orchestrator\\data\\cti_feedback_repository.db": {
+    "database": "D:\\APTS\\mission_orchestrator\\data\\cti_feedback_repository.db",
+    "rows_removed": 0,
+    "selected": true
+  },
+  "D:\\APTS\\mission_orchestrator\\data\\pentest_subsystem_l3_approvals.db": {
+    "database": "D:\\APTS\\mission_orchestrator\\data\\pentest_subsystem_l3_approvals.db",
+    "rows_removed": 2,
+    "selected": true
+  },
+  "D:\\APTS\\mission_orchestrator\\data\\pentest_subsystem_online_exploitation_loop.db": {
+    "database": "D:\\APTS\\mission_orchestrator\\data\\pentest_subsystem_online_exploitation_loop.db",
+    "rows_removed": 0,
+    "selected": true
+  },
+  "D:\\APTS\\WebTechnologyProfiler\\data\\profiler.sqlite3": {
+    "database": "D:\\APTS\\WebTechnologyProfiler\\data\\profiler.sqlite3",
+    "rows_removed": 4,
+    "selected": true
+  },
+  "vulndesk": {
+    "module": "Vulndesk",
+    "tables": [
+      {
+        "table": "cti_wpt_verified_evidence",
+        "rows": 1
+      }
+    ],
+    "rows_removed": 1,
+    "database_selected": false,
+    "cti_enrichment_selected": true,
+    "uploaded_files_removed": 0,
+    "uploaded_bytes_removed": 0,
+    "uploads_selected": false,
+    "backup_sql": "D:\\APTS\\mission_orchestrator\\backups\\reset-ui-20261219-161946\\vulndesk-operational-before.sql",
+    "backup_files": null
+  },
+  "vulndesk_backup": {
+    "tables": [
+      {
+        "table": "cti_wpt_verified_evidence",
+        "rows": 1
+      }
+    ],
+    "backup_sql": "D:\\APTS\\mission_orchestrator\\backups\\reset-ui-20261219-161946\\vulndesk-operational-before.sql",
+    "backup_files": null,
+    "uploaded_files": 0,
+    "uploaded_bytes": 0
+  },
+  "governance_selected": [
+    "gov_approval_decisions",
+    "gov_approval_requests",
+    "gov_policy_decisions",
+    "gov_risk_assessments",
+    "gov_authorization_requests",
+    "gov_scope_action_constraints",
+    "gov_scope_sources",
+    "gov_scope_targets",
+    "gov_scope_contracts",
+    "gov_event_outbox",
+    "gov_audit_log"
+  ],
+  "selected_sqlite_databases": [
+    "D:\\APTS\\WebTechnologyProfiler\\data\\profiler.sqlite3",
+    "D:\\APTS\\mission_orchestrator\\data\\cti_feedback_repository.db",
+    "D:\\APTS\\mission_orchestrator\\data\\execution_subsystem.db",
+    "D:\\APTS\\mission_orchestrator\\data\\mission_orchestrator.db",
+    "D:\\APTS\\mission_orchestrator\\data\\pentest_subsystem.db",
+    "D:\\APTS\\mission_orchestrator\\data\\pentest_subsystem_l3_approvals.db",
+    "D:\\APTS\\mission_orchestrator\\data\\pentest_subsystem_online_exploitation_loop.db"
+  ]
+}
