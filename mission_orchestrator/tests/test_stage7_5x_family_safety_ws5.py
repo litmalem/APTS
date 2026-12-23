@@ -55,16 +55,27 @@ def test_family_safety_classification_matches_design():
         p = wt.instantiate(tid, primitive_id="x", endpoint_template="/e")
         p.update(ov)
         return ae.weakness_family_safety_class(p)
-    # Read-only / differential / OOB / timing families are safe.
+    # Read-only / differential / timing families are safe.
     for tid in ("idor-read", "forced-browse", "missing-function-level-ac", "xss-reflected",
-                "ssrf-oob", "sqli-error", "sqli-blind", "security-misconfig", "info-exposure",
+                "sqli-error", "sqli-blind", "security-misconfig", "info-exposure",
                 "path-traversal", "auth-bypass"):
         assert ae.weakness_family_safety_class(
             wt.instantiate(tid, primitive_id="x", endpoint_template="/e")) == ae.SAFETY_SAFE_AUTONOMOUS, tid
     # Command execution, destructive, and state-mutating writes require L3.
-    for tid in ("cmd-injection", "privileged-delete", "idor-write", "param-tamper", "session-fixation"):
+    # WS5 v2 (tighten-only): SSRF needs L3 — the payload picks the next request's destination.
+    for tid in ("cmd-injection", "ssrf-oob", "ssrf", "privileged-delete", "idor-write", "param-tamper",
+                "session-fixation"):
         assert ae.weakness_family_safety_class(
             wt.instantiate(tid, primitive_id="x", endpoint_template="/e")) == ae.SAFETY_REQUIRES_L3, tid
+
+
+def test_ssrf_family_needs_l3_even_if_declared_non_destructive_get():
+    # A primitive cannot talk its way out of L3 by claiming read-only GET semantics.
+    p = wt.instantiate("ssrf-oob", primitive_id="x", endpoint_template="/e")
+    p.update({"http_method": "GET", "non_destructive": True})
+    assert ae.weakness_family_safety_class(p) == ae.SAFETY_REQUIRES_L3
+    assert ae.weakness_family_safety_class(dict(p, family=None, template=None, non_destructive=True)) \
+        == ae.SAFETY_SAFE_AUTONOMOUS  # sanity: the hold comes from the family, not the flag
 
 
 # ------------------------- command family needs L3 -------------------------

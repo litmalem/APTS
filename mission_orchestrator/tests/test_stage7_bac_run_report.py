@@ -351,7 +351,7 @@ def test_panel_loads_reports_read_only():
     assert 'getJSON("/tier-reports' in body and "postJSON" not in body
     assert "loadTierReports();" in src
     html = (WEB_ROOT / "bac.html").read_text(encoding="utf-8")
-    assert 'id="bac-tier-reports"' in html and "bac.js?v=tier-report-2" in html
+    assert 'id="bac-tier-reports"' in html and "bac.js?v=csrf-auto-1" in html
 
 
 if __name__ == "__main__":
