@@ -39,7 +39,9 @@ from pentest_subsystem.authz_matrix_repository import AuthzMatrixRepository
 from pentest_subsystem.authz_transport import RawLoopbackTransport
 from pentest_subsystem.cae_success_oracle import SuccessOracle
 
-STAGE_7_BAC_B1_ACCEPTANCE = "apts-stage7-bac-b1-enum-seeded-crawl-acceptance-v1"
+# v2: gateway runs are now authz-run v3 (run-report Fase 2: per-attempt accounting); the
+# enum provenance (seed_source) is still asserted, only the schema id moved v1/v2 -> v3.
+STAGE_7_BAC_B1_ACCEPTANCE = "apts-stage7-bac-b1-enum-seeded-crawl-acceptance-v2"
 
 # An unlinked API endpoint: a plain <a href> spider starting at "/" can never reach it.
 HIDDEN_PATH = "/rest/adminboard"
@@ -355,10 +357,10 @@ def test_run_v1_default_v2_with_seed_both_verify():
     assert "seed_source" not in v1  # v1 byte-identical shape (non-regression)
 
 
-def test_gateway_enum_run_is_v2_with_provenance(bola_app, tmp_path):
+def test_gateway_enum_run_is_v3_with_provenance(bola_app, tmp_path):
     surface = {"endpoint_discoveries": [{"path": "/rest/user/1", "method": "GET"}]}
     run, cands = _run_bola(bola_app, surface, tmp_path)
-    assert run["schema_version"] == amc.RUN_SCHEMA_V2
+    assert run["schema_version"] == amc.RUN_SCHEMA_V3          # v3 keeps the v2 provenance
     assert run["seed_source"] == amc.SEED_SOURCE_ENUM and run["seeded_endpoint_count"] >= 1
     assert ae.verify_ae_authz_run(run)
     enum_cands = [c for c in cands if c["candidate"]["endpoint_template"] == "/rest/user/{id}"]
@@ -366,9 +368,9 @@ def test_gateway_enum_run_is_v2_with_provenance(bola_app, tmp_path):
     assert all(amc.verify_candidate(c) for c in cands)
 
 
-def test_gateway_noenum_run_stays_v1(bola_app, tmp_path):
+def test_gateway_noenum_run_has_no_provenance(bola_app, tmp_path):
     run, cands = _run_bola(bola_app, {}, tmp_path)
-    assert run["schema_version"] == amc.RUN_SCHEMA
+    assert run["schema_version"] == amc.RUN_SCHEMA_V3          # no surface -> no provenance
     assert "seed_source" not in run
     assert ae.verify_ae_authz_run(run)
 
@@ -440,7 +442,7 @@ def test_discovery_off_by_default_no_bundle_fetch(spa_app, tmp_path):
     httpd, run, _ = _run_spa(spa_app, discover=False, tmp_path=tmp_path)
     assert run["outcome"] == "COMPLETED"
     assert "/main.js" not in httpd.hits
-    assert run["schema_version"] == amc.RUN_SCHEMA          # no surface -> v1
+    assert run["schema_version"] == amc.RUN_SCHEMA_V3 and "seed_source" not in run  # no surface
 
 
 def test_discovery_finds_and_tests_api_endpoints_from_js(spa_app, tmp_path):
@@ -451,7 +453,7 @@ def test_discovery_finds_and_tests_api_endpoints_from_js(spa_app, tmp_path):
     assert ae.verify_ae_authz_run(run)
     assert "/main.js" in httpd.hits                          # bundle fetched via gateway
     assert "/rest/products" in httpd.hits and "/api/Users" in httpd.hits  # discovered -> crawled
-    assert run["schema_version"] == amc.RUN_SCHEMA_V2 and run["seed_source"] == amc.SEED_SOURCE_ENUM
+    assert run["schema_version"] == amc.RUN_SCHEMA_V3 and run["seed_source"] == amc.SEED_SOURCE_ENUM
     eps = {c["candidate"]["endpoint_template"] for c in cands}
     assert "/rest/products" in eps                           # discovered endpoint evaluated
     assert all(amc.verify_candidate(c) for c in cands)

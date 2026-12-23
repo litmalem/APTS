@@ -332,5 +332,6 @@
   "tests/test_stage5_6_exploitation_agent.py::test_24_http_execution_dispatch_is_rejected_by_stage56": true,
   "tests/test_stage5_6_exploitation_agent.py::test_25_http_alias_route_and_contract_alias_work": true,
   "tests/test_stage5_6_exploitation_agent.py::test_26_http_rejects_raw_executable_fields_with_400": true,
-  "tests/test_stage5_6_exploitation_agent.py::test_28_final_semantics_are_proposal_only_and_bound_to_stage6": true
+  "tests/test_stage5_6_exploitation_agent.py::test_28_final_semantics_are_proposal_only_and_bound_to_stage6": true,
+  "tests/test_stage7_bac_csrf_probe.py::test_a1_juice_profile_confirmed_conditional_restored": true
 }
