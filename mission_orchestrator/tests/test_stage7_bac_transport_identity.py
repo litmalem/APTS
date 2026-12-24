@@ -64,7 +64,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, body=b"ok", cookies=["sess=COOKIE-SECRET-VAL; Path=/"])
         if self.path == "/echo":
             return self._send(200, body=self._echo(), headers={"Content-Type": "application/json"})
-        if self.path == "/dvwa/login.php":
+        if self.path in ("/dvwa/login.php", "/dvwarel/login.php"):
             return self._send(200, cookies=["PHPSESSID=seed123; Path=/"],
                               body=b'<form><input type="hidden" name="user_token" value="CSRF-TOK-1"/></form>')
         if self.path == "/dvna/login":
@@ -87,6 +87,12 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(302, headers={"Location": "/dvwa/index.php"},
                                   cookies=["PHPSESSID=authed456; Path=/"])
             return self._send(302, headers={"Location": "/dvwa/login.php"})
+        if self.path == "/dvwarel/login.php":
+            # Real DVWA: RELATIVE Location on both success and failure.
+            if _GOOD_PW in raw and "user_token=CSRF-TOK-1" in raw:
+                return self._send(302, headers={"Location": "index.php"},
+                                  cookies=["PHPSESSID=authed789; Path=/"])
+            return self._send(302, headers={"Location": "login.php"})
         if self.path == "/dvna/login":
             if _GOOD_PW in raw:
                 return self._send(302, headers={"Location": "/dvna/dashboard"},
@@ -263,3 +269,48 @@ def test_missing_csrf_token(server):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+# --- not_redirect_to vs a RELATIVE Location (live DVWA regression) -----------------
+# DVWA answers a failed login with ``Location: login.php`` while the recipe stores the
+# absolute login URL; the old substring check read that as success (fail-open).
+def _dvwarel_identity(server, ref, check):
+    return _identity(server, {
+        "kind": "FORM_COOKIE", "login_page_url": server + "/dvwarel/login.php",
+        "csrf_field_regex": "user_token", "login_post_url": server + "/dvwarel/login.php",
+        "username_field": "username", "password_field": "password",
+        "extra_fields": {"Login": "Login"}, "session_cookie_names": ["PHPSESSID"],
+        "success_check": check,
+    }, ref=ref)
+
+
+@pytest.mark.parametrize("check_kind", ["absolute", "relative", "rooted"])
+def test_relative_location_failed_login_is_rejected(server, check_kind):
+    prov, vault = _provider(server)
+    vault.put("r-ident-rel-bad", {"username": "pablo", "password": "WRONG-pw-xyz"})
+    pat = {"absolute": server + "/dvwarel/login.php", "relative": "login.php",
+           "rooted": "/dvwarel/login.php"}[check_kind]
+    ident = _dvwarel_identity(server, "ident-rel-bad", "not_redirect_to:" + pat)
+    with pytest.raises(IdentityLoginError) as exc:
+        prov.login(ident)
+    assert exc.value.code == LOGIN_CHECK_FAILED
+    assert "WRONG-pw-xyz" not in str(exc.value)
+
+
+def test_relative_location_successful_login_still_passes(server):
+    prov, vault = _provider(server)
+    vault.put("r-ident-rel-ok", {"username": "admin", "password": _GOOD_PW})
+    ident = _dvwarel_identity(server, "ident-rel-ok",
+                              "not_redirect_to:" + server + "/dvwarel/login.php")
+    ref = prov.login(ident)
+    echoed = json.loads(prov._send(prov.authorize(
+        {"url": server + "/echo", "method": "GET"}, ref))["body_text"])
+    assert "PHPSESSID=authed789" in echoed["cookie"]
+
+
+def test_redirect_match_normalises_default_port():
+    from pentest_subsystem.authz_identity_provider import _redirect_matches
+    base = "http://127.0.0.1:80/dvwa/login.php"
+    assert _redirect_matches("http://127.0.0.1:80/dvwa/login.php", "login.php", base)
+    assert _redirect_matches("http://127.0.0.1/dvwa/login.php", "login.php?err=1", base)
+    assert not _redirect_matches("http://127.0.0.1:80/dvwa/login.php", "index.php", base)
