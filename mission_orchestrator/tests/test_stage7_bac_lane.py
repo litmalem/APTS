@@ -443,10 +443,12 @@ def test_request_run_forwards_seed_endpoints_to_worker(tmp_path):
 # are APPROVED, but only with the page open. maybe_server_auto_write runs the SAME thing from the
 # L3 decision seam / exploitation-finalize so it works with NO page open. Fail-closed glue over
 # auto_write; mints nothing. These tests isolate the new gating by injecting its collaborators.
-def _patch_auto_write(monkeypatch, *, approved, pending=(), auto_out=None):
+def _patch_auto_write(monkeypatch, *, approved, pending=(), auto_out=None, app="juice"):
     """Make maybe_server_auto_write's dependencies deterministic. Returns the recorded
-    auto_write call list so a test can assert whether (and with what) it fired."""
+    auto_write call list so a test can assert whether (and with what) it fired.
+    ``app`` = what identify_preset reports (the Juice-basket auto preset needs "juice")."""
     calls = []
+    monkeypatch.setattr(bl, "_write_app", lambda s, o, i: app)
     monkeypatch.setattr(bl, "_resolve_campaign_target",
                         lambda s, o, f: {"target_type": "URL", "target_value": ORIGIN})
     monkeypatch.setattr(bl, "_authenticated_identities",
@@ -459,7 +461,7 @@ def _patch_auto_write(monkeypatch, *, approved, pending=(), auto_out=None):
     monkeypatch.setattr(bl, "_identity_service", lambda db: _IdSvc())
 
     def _fake_auto(service, oid, target, **kw):
-        calls.append({"oid": oid, "target": dict(target)})
+        calls.append({"oid": oid, "target": dict(target), "write_seed": kw.get("write_seed")})
         return dict(auto_out or {"bac_lane": "RUNNING_WRITE_TIER", "candidates": 1, "cards": []})
     monkeypatch.setattr(bl, "auto_write", _fake_auto)
     return calls
@@ -688,3 +690,97 @@ def test_after_approval_exception_before_worker_saves_halted(tmp_path, capsys):
     assert latest["failed_rule_ids"] == ["WORKER_EXCEPTION:READ:RuntimeError"]
     assert latest["target_io_performed"] is False
     assert "broker down" in capsys.readouterr().err
+
+
+
+# ------------- WRITE preset gating: never put inapplicable L3 cards to a human -------------
+# Live DVWA: the auto WRITE tier ran the Juice basket preset, minted 2 authz-write L3 cards a
+# human approved, and could synthesize zero requests. Now an UNRECOGNISED target (no preset is
+# written for it) yields NO_APPLICABLE_PRESET, no plan, no card. (Juice and DVWA each have a
+# preset and run — see the per-app selection test below.)
+@pytest.mark.parametrize("app", ["wordpress", None])
+def test_server_auto_write_skips_inapplicable_preset(tmp_path, monkeypatch, app):
+    calls = _patch_auto_write(monkeypatch, approved=2, app=app)
+    out = bl.maybe_server_auto_write(_svc(tmp_path), OID, source="t")
+    assert out["bac_lane"] == bl.NO_APPLICABLE_PRESET and out["app"] == app
+    assert calls == []
+    assert OID not in bl._SERVER_AUTO_WRITE_FIRED        # not latched: recorded, retryable
+    repo = BacLaneRepository(bac_lane_sidecar_path_for(str(tmp_path / "pentest_subsystem.db")))
+    assert not repo.autowrite_launched(OID)
+
+
+# The server auto-write picks the preset written for the IDENTIFIED app: Juice -> the two-step
+# Manipulate-Basket reassign, DVWA -> the missing-authorization authbypass write.
+@pytest.mark.parametrize("app,preset", [("juice", "basket_item_reassign"),
+                                        ("dvwa", "dvwa_authbypass_details")])
+def test_server_auto_write_selects_preset_per_app(tmp_path, monkeypatch, app, preset):
+    calls = _patch_auto_write(monkeypatch, approved=2, app=app)
+    out = bl.maybe_server_auto_write(_svc(tmp_path), OID, source="t")
+    assert out["bac_lane"] == "RUNNING_WRITE_TIER"
+    assert len(calls) == 1 and calls[0]["write_seed"] == {"preset": preset}
+
+
+def test_auto_write_refuses_preset_for_other_identified_app(tmp_path, monkeypatch):
+    monkeypatch.setattr(bl, "_write_app", lambda s, o, i: "dvwa")
+    def _no_plan(*a, **k):
+        raise AssertionError("plan_write must not run for an inapplicable preset")
+    monkeypatch.setattr(bl, "plan_write", _no_plan)
+    monkeypatch.setattr(bl, "request_write", _no_plan)
+    out = bl.auto_write(_svc(tmp_path), OID, {"target_type": "URL", "target_value": ORIGIN},
+                        write_seed={"preset": "basket_item_reassign"})
+    assert out == {"bac_lane": bl.NO_APPLICABLE_PRESET, "cards": [],
+                   "preset": "basket_item_reassign", "app": "dvwa"}
+
+
+def test_preset_applicable_matrix():
+    from pentest_subsystem import bac_write_spec_catalog as wsc
+    assert wsc.preset_applicable("basket_item_reassign", "juice")
+    assert not wsc.preset_applicable("basket_item_reassign", "dvwa")
+    assert not wsc.preset_applicable("basket_item_reassign", None)
+    assert wsc.preset_applicable("basket_item", None, allow_unknown_app=True)
+    assert not wsc.preset_applicable("no-such-preset", "juice")
+
+
+# ------------- WRITE target: card binding == run target == campaign target -------------
+# Live DVWA: the WRITE tier ran against the bare origin and crawled "/" (302 to the XAMPP
+# dashboard). Cards and run now use the canonical campaign target (app path kept).
+def test_request_and_run_write_use_campaign_target(tmp_path, monkeypatch):
+    camp = {"target_type": "URL", "target_value": "http://127.0.0.1:80/dvwa"}
+    monkeypatch.setattr(bl, "_resolve_campaign_target", lambda s, o, f: dict(camp))
+    seen = {}
+
+    class _Broker:
+        def __init__(self, *a, **k):
+            pass
+
+        def request_approval(self, **kw):
+            seen.setdefault("card_targets", []).append(dict(kw["target"]))
+            return {"approval_id": "appr-" + kw["nonce"]}
+    monkeypatch.setattr(bl, "PersistentApprovalBroker", _Broker)
+    bare = {"target_type": "URL", "target_value": "http://127.0.0.1:80"}
+    req = bl.request_write(_svc(tmp_path), OID, bare, ["cand-1"], online_active=lambda: False)
+    assert req["bac_lane"] == "AWAITING_L3_WRITE"
+    assert seen["card_targets"] == [camp]
+
+    launched = []
+    out = bl.run_write(_svc(tmp_path), OID, bare, card_map={"cand-1": "appr-cand-1"},
+                       launcher=lambda fn, *args: launched.append(args))
+    assert out["bac_lane"] == "RUNNING_WRITE_TIER"
+    assert launched and launched[0][2] == camp           # (service, oid, target, ...)
+
+
+def test_write_app_falls_back_to_identity_login_recipes(tmp_path, monkeypatch):
+    # Juice's SPA enumeration surface is often too thin for identify_preset (live: null for
+    # every Juice mission); the approved identities' JSON login URL still names the app.
+    monkeypatch.setattr(bl, "identify_preset", lambda s, o, **k: None)
+    juice = [{"auth_recipe": {"login_url": "http://127.0.0.1:3000/rest/user/login"}}]
+    dvwa = [{"auth_recipe": {"login_page_url": "http://127.0.0.1:80/dvwa/login.php",
+                             "login_post_url": "http://127.0.0.1:80/dvwa/login.php"}}]
+    other = [{"auth_recipe": {"login_page_url": "http://127.0.0.1:9091/signin"}}]
+    assert bl._write_app(_svc(tmp_path), OID, juice) == "juice"
+    assert bl._write_app(_svc(tmp_path), OID, dvwa) == "dvwa"
+    assert bl._write_app(_svc(tmp_path), OID, other) is None
+    assert bl._write_app(_svc(tmp_path), OID, []) is None
+    # the enumeration surface wins when it does identify the app
+    monkeypatch.setattr(bl, "identify_preset", lambda s, o, **k: "dvwa")
+    assert bl._write_app(_svc(tmp_path), OID, juice) == "dvwa"

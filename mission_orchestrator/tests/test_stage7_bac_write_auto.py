@@ -264,6 +264,7 @@ def test_server_auto_write_drives_two_step_reassign_preset(tmp_path, monkeypatch
     monkeypatch.setattr(bl, "_authenticated_identities",
                         lambda *a, **k: [{"identity_id": "i1"}, {"identity_id": "i2"}])
     monkeypatch.setattr(bl, "_pending_write_cards", lambda *a, **k: [])
+    monkeypatch.setattr(bl, "_write_app", lambda *a, **k: "juice")  # Juice target
     captured = {}
 
     def _capture_auto_write(service, oid, target, *, write_seed=None, launcher=None, **kw):

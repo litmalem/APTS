@@ -333,17 +333,5 @@
   "tests/test_stage5_6_exploitation_agent.py::test_25_http_alias_route_and_contract_alias_work": true,
   "tests/test_stage5_6_exploitation_agent.py::test_26_http_rejects_raw_executable_fields_with_400": true,
   "tests/test_stage5_6_exploitation_agent.py::test_28_final_semantics_are_proposal_only_and_bound_to_stage6": true,
-  "tests/test_stage7_bac_csrf_probe.py::test_a1_juice_profile_confirmed_conditional_restored": true,
-  "tests/test_stage7_bac_csrf_auto.py::test_auto_csrf_fires_juice_pack_with_lowest_role_victim": true,
-  "tests/test_stage7_bac_csrf_auto.py::test_auto_csrf_one_shot_per_pack": true,
-  "tests/test_stage7_bac_csrf_auto.py::test_auto_csrf_dvwa_levels_in_order": true,
-  "tests/test_stage7_bac_csrf_auto.py::test_auto_csrf_unknown_target_no_pack": true,
-  "tests/test_stage7_bac_csrf_auto.py::test_auto_csrf_not_armed_mints_nothing_and_retries": true,
-  "tests/test_stage7_bac_csrf_auto.py::test_auto_csrf_needs_identity": true,
-  "tests/test_stage7_bac_csrf_auto.py::test_auto_csrf_defers_while_read_or_write_in_flight": true,
-  "tests/test_stage7_bac_csrf_auto.py::test_auto_csrf_pending_card_dedupes": true,
-  "tests/test_stage7_bac_csrf_auto.py::test_declined_card_stops_auto_sequence": true,
-  "tests/test_stage7_bac_csrf_auto.py::test_approved_run_chains_next_pack": true,
-  "tests/test_stage7_bac_csrf_auto.py::test_identity_card_seam_ignores_other_cards": true,
-  "tests/test_stage7_bac_csrf_auto.py::test_sweep_only_in_module_orchestrations": true
+  "tests/test_stage7_bac_lane.py::test_server_auto_write_skips_inapplicable_preset[dvwa]": true
 }
