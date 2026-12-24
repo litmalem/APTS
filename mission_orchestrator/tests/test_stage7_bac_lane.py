@@ -653,3 +653,38 @@ def test_read_sweep_no_orchestration_source_is_safe(tmp_path):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+# --------------------- worker exception leaves a sealed trace ---------------------
+# Live DVWA regression: the READ campaign died on a raw TimeoutError right after the L3
+# token was consumed; the worker swallowed it and the panel stayed at AWAITING_L3 with no
+# record. A dying worker must now save HALTED naming the exception, log it, free the lock,
+# and NOT chain the WRITE tier.
+def test_read_worker_exception_saves_halted_status_and_logs(tmp_path, capsys):
+    def _boom(*a, **k):
+        raise TimeoutError("timed out")
+    bl._INFLIGHT.add(OID)
+    out = bl.run_lane_worker(_svc(tmp_path), OID, _inputs(), _idents(2),
+                             vault=object(), run_campaign=_boom, approval_token="appr-x")
+    assert out["error"] == "timed out"
+    latest = _latest(tmp_path)
+    assert latest["status"] == blc.STATUS_HALTED
+    assert latest["failed_rule_ids"] == ["WORKER_EXCEPTION:READ:TimeoutError"]
+    assert latest["mission_id"] == "mission-b6"
+    assert blc.verify_lane_status(latest)
+    assert OID not in bl._INFLIGHT
+    err = capsys.readouterr().err
+    assert "[bac-lane] READ worker exception" in err and "TimeoutError" in err
+
+
+def test_after_approval_exception_before_worker_saves_halted(tmp_path, capsys):
+    def _awaiter(broker, aid):
+        raise RuntimeError("broker down")
+    target = {"target_type": "URL", "target_value": ORIGIN}
+    res = bl._run_campaign_after_approval(_svc(tmp_path), OID, target, "appr-x", _awaiter)
+    assert res == {"error": "broker down"}
+    latest = _latest(tmp_path)
+    assert latest["status"] == blc.STATUS_HALTED
+    assert latest["failed_rule_ids"] == ["WORKER_EXCEPTION:READ:RuntimeError"]
+    assert latest["target_io_performed"] is False
+    assert "broker down" in capsys.readouterr().err

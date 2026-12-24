@@ -314,3 +314,37 @@ def test_redirect_match_normalises_default_port():
     assert _redirect_matches("http://127.0.0.1:80/dvwa/login.php", "login.php", base)
     assert _redirect_matches("http://127.0.0.1/dvwa/login.php", "login.php?err=1", base)
     assert not _redirect_matches("http://127.0.0.1:80/dvwa/login.php", "index.php", base)
+
+
+# --- a timeout WAITING for the response must not escape the transport ----------------
+# Live DVWA: Apache took 5.4 s to 500 on README.pl.md; urllib raised a raw TimeoutError
+# (not URLError) from getresponse() and it aborted the whole campaign.
+def test_response_timeout_is_status_zero_not_exception():
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class _Slow(BaseHTTPRequestHandler):
+        def do_GET(self):
+            time.sleep(1.0)
+            try:
+                self.send_response(500)
+                self.end_headers()
+            except OSError:
+                pass
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Slow)
+    srv.handle_error = lambda *a: None
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        out = RawLoopbackTransport(timeout=0.2)(
+            {"url": f"http://127.0.0.1:{srv.server_port}/README.pl.md", "method": "GET"})
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert out["status_code"] == 0
+    assert "Timeout" in out["error"]
+    assert out["body_text"] == "" and out["headers"]["location"] is None
