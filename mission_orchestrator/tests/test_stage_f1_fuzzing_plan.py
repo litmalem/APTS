@@ -42,7 +42,9 @@ def test_STAGE_F1_ACCEPTANCE_plan_is_deterministic_and_sealed():
     assert keys == sorted(keys)
 
 
-@pytest.mark.parametrize("family", ["reflected-injection", "sql-injection", "path-traversal"])
+# FI-0 (corpus v2): path-traversal is a content-canary family, never marker reflection —
+# its own gate lives in test_stage_fi0_content_canary_oracle.py.
+@pytest.mark.parametrize("family", ["reflected-injection", "sql-injection"])
 def test_STAGE_F1_ACCEPTANCE_predicates_parse_and_are_marker_reflection(family):
     plan = build_campaign_plan(_POINT, family, {"max_payloads": 12, "max_requests": 20})
     assert plan["candidates"], "family should yield candidates"
