@@ -88,7 +88,7 @@ def test_overview_verified_and_lists_per_tier(tmp_path):
     ov = bl.synthesized_overview(svc, OID)
     assert ov["available"] is True
     assert ov["verify"] is True and ov["replay"] is True
-    assert ov["synthesizer_version"] == c.SYNTHESIZER_VERSION == "sdps-v5"
+    assert ov["synthesizer_version"] == c.SYNTHESIZER_VERSION == "sdps-v6"
     assert ov["pack_source"] == c.PACK_SOURCE_SYNTHESIZED
     assert set(ov["tiers"]) == set(c.TIERS)
     # caps surfaced verbatim from the contract

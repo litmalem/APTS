@@ -65,7 +65,7 @@ def _write(rec):
 # --------------------------------------------------------------------------- synthesis
 def test_useredit_becomes_credential_blank_pack():
     rec = _rec(USEREDIT)
-    assert rec["synthesizer_version"] == "sdps-v5" == c.SYNTHESIZER_VERSION
+    assert rec["synthesizer_version"] == "sdps-v6" == c.SYNTHESIZER_VERSION
     (entry,) = _write(rec)["packs"]
     p = entry["pack"]
     assert p["write_path"] == "/app/useredit" and p["preset"] == "surface_form_write"

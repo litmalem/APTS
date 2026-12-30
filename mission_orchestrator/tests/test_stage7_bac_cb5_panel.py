@@ -58,9 +58,14 @@ def test_overview_non_write_tiers_have_empty_credential_blank(tmp_path):
     svc = _svc(tmp_path)
     _persist(svc)
     ov = bl.synthesized_overview(svc, OID)
-    for t in ("OR", "FI", "CSRF", "SSRF"):
+    for t in ("OR", "FI", "SSRF"):
         for p in ov["tiers"][t]["packs"]:
             assert p["credential_blank"] == []
+    # CSRF-MF (sdps-v6, D8): the useredit-like form is also a credential-blank CSRF pack;
+    # names only, never a value.
+    for p in ov["tiers"]["CSRF"]["packs"]:
+        assert p["credential_blank"] in ([], ["cpassword", "password"])
+    assert "hunter2" not in json.dumps(ov)
 
 
 # --------------------------------------------------------------------------- credential-health

@@ -112,7 +112,7 @@ def test_view_is_v2_and_carries_form_shape_names_only():
     prof = next(o for o in view["observations"] if o.get("path") == "/app/profile")
     assert prof["form_page"] == "/app/settings" and prof["prefilled_fields"] == ["username"]
     assert prof["nonvalue_fields"] == ["save"]
-    assert c.SYNTHESIZER_VERSION == "sdps-v5"
+    assert c.SYNTHESIZER_VERSION == "sdps-v6"
 
 
 # --------------------------------------------------------------------------- gen-csrf
@@ -120,9 +120,20 @@ def test_gen_csrf_selection():
     rec = _rec()
     got = _paths(rec, c.TIER_CSRF)
     # single-prefilled-field POST forms of an authenticated principal (avatar/hook URL forms
-    # are CSRF candidates too: the canary is not a URL). Excluded: multi-field, not
-    # pre-filled, destructive, credential (D2), public-only.
-    assert set(got) == {"/app/profile", "/app/bio", "/app/avatar", "/app/hook"}
+    # are CSRF candidates too: the canary is not a URL). Excluded: not pre-filled,
+    # destructive, credential (D2), public-only. Since sdps-v6 (CSRF-MF) the all-prefilled
+    # multi-field form /app/two is a candidate too (score 70, below single-field 80), so the
+    # lowest-scored token negative control /app/hook drops OVER_TIER_CAP (cap 4).
+    assert set(got) == {"/app/profile", "/app/bio", "/app/avatar", "/app/two"}
+    two = got["/app/two"]["pack"]["action"]
+    assert two["value_fields"] == ["first"] and two["carry_fields"] == ["last"]
+    assert two["credential_blank_fields"] == []
+    drops = {(d["reason"], d.get("observation", "")) for d in
+             rec["tiers"][c.TIER_CSRF]["dropped"]}
+    assert ("NOT_PREFILLED", "FORM POST /app/notpre") in drops
+    assert ("NOT_STATE_CHANGING", "FORM POST /app/delete-account") in drops
+    assert ("CREDENTIAL_FIELD_EXCLUDED", "") in drops          # /app/mail: hidden password_hash (D2)
+    assert any(r == "OVER_TIER_CAP" for r, _ in drops)
     prof = got["/app/profile"]
     assert prof["score"] > got["/app/bio"]["score"]
     order = [p["pack"]["action"]["path"] for p in _rec()["tiers"][c.TIER_CSRF]["packs"]]

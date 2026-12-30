@@ -124,7 +124,7 @@ def test_or_fi_deterministic_replay_and_version_in_ids():
     v = _view()
     a, b = sdps.synthesize(v), sdps.synthesize(copy.deepcopy(v))
     assert sdps.canonical_json(a) == sdps.canonical_json(b) and sdps.replay(v, a)
-    assert c.SYNTHESIZER_VERSION == "sdps-v5"
+    assert c.SYNTHESIZER_VERSION == "sdps-v6"
     assert all(e["pack_id"] == c.synth_pack_id(e["tier"], O, e["pack"]["sink"]["path"],
                                                 e["pack"]["sink"]["param"])
                for t in (c.TIER_OR, c.TIER_FI) for e in a["tiers"][t]["packs"])

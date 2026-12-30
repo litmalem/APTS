@@ -165,4 +165,4 @@ def test_synthesis_keeps_blank_credential_form_drops_prefilled_password():
     w = rec["tiers"][c.TIER_WRITE]
     assert [p["pack"]["write_path"] for p in w["packs"]] == ["/app/useredit"]
     assert [d["reason"] for d in w["dropped"]] == [c.DROP_CREDENTIAL_FIELD]
-    assert c.SYNTHESIZER_VERSION == "sdps-v5"
+    assert c.SYNTHESIZER_VERSION == "sdps-v6"

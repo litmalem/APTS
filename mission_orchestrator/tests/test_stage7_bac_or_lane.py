@@ -273,7 +273,7 @@ def test_no_auto_trigger_for_redirect():
 
 def test_panel_has_open_redirect_section():
     html = (WEB_ROOT / "bac.html").read_text(encoding="utf-8")
-    assert 'id="bac-or-card"' in html and "bac.js?v=ws-1" in html
+    assert 'id="bac-or-card"' in html and "bac.js?v=ssrf-diag-1" in html
     for el in ("bac-or-pack", "bac-or-origin", "bac-or-identity", "bac-or-run", "bac-or-sweep",
                "bac-or-reload", "bac-or-runs", "bac-or-axis", "bac-or-state"):
         assert 'id="' + el + '"' in html
