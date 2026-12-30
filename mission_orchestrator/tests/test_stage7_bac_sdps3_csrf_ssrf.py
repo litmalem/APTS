@@ -106,12 +106,13 @@ def test_crawler_records_form_page_and_prefilled_names_not_sealed():
 
 
 def test_view_is_v2_and_carries_form_shape_names_only():
+    # CB-0 bumped the view to v3 (superset of v2's FORM shape); the v2 names stay.
     view = sdps.build_surface_view(O, _crawls())
-    assert view["schema_version"] == "apts-bac-surface-view-v2" and c.verify_surface_view(view)
+    assert view["schema_version"] == c.SURFACE_VIEW_SCHEMA and c.verify_surface_view(view)
     prof = next(o for o in view["observations"] if o.get("path") == "/app/profile")
     assert prof["form_page"] == "/app/settings" and prof["prefilled_fields"] == ["username"]
     assert prof["nonvalue_fields"] == ["save"]
-    assert c.SYNTHESIZER_VERSION == "sdps-v4"
+    assert c.SYNTHESIZER_VERSION == "sdps-v5"
 
 
 # --------------------------------------------------------------------------- gen-csrf

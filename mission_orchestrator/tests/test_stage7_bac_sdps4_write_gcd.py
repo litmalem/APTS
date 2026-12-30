@@ -135,7 +135,7 @@ def test_sdps4_deterministic_replay_all_tiers_populated():
     v = sdps.build_surface_view(O, _crawls())
     a = sdps.synthesize(v)
     assert sdps.replay(v, a)
-    assert c.SYNTHESIZER_VERSION == "sdps-v4"
+    assert c.SYNTHESIZER_VERSION == "sdps-v5"
     assert all(a["tiers"][t]["packs"] is not None for t in c.TIERS)
 
 

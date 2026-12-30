@@ -88,7 +88,7 @@ def test_overview_verified_and_lists_per_tier(tmp_path):
     ov = bl.synthesized_overview(svc, OID)
     assert ov["available"] is True
     assert ov["verify"] is True and ov["replay"] is True
-    assert ov["synthesizer_version"] == c.SYNTHESIZER_VERSION == "sdps-v4"
+    assert ov["synthesizer_version"] == c.SYNTHESIZER_VERSION == "sdps-v5"
     assert ov["pack_source"] == c.PACK_SOURCE_SYNTHESIZED
     assert set(ov["tiers"]) == set(c.TIERS)
     # caps surfaced verbatim from the contract
@@ -109,9 +109,15 @@ def test_overview_is_pure_projection_no_pack_internals_leaked(tmp_path):
     svc = _Service(tmp_path / "mission.db")
     _persist(svc)
     ov = bl.synthesized_overview(svc, OID)
-    # the panel view carries ids/scores/reasons only — never a live callback secret or raw body
+    # the panel view carries ids/scores/reasons only — never a live callback secret or raw body.
+    # CB-5 adds a ``credential_blank`` projection (field NAMES the write submits as ""); that key
+    # is allowed, but no credential VALUE/body ever appears.
     blob = json.dumps(ov)
-    assert "body_text" not in blob and "credential" not in blob.lower()
+    assert "body_text" not in blob
+    for p in sum((ov["tiers"][t]["packs"] for t in ov["tiers"]), []):
+        assert set(p) == {"pack_id", "score", "pack_source", "reason", "observations",
+                          "credential_blank"}
+        assert p["credential_blank"] == []          # this surface carries no credential field
 
 
 # --------------------------------------------------------------------------- fail-closed verify

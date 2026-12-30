@@ -333,5 +333,14 @@
   "tests/test_stage5_6_exploitation_agent.py::test_25_http_alias_route_and_contract_alias_work": true,
   "tests/test_stage5_6_exploitation_agent.py::test_26_http_rejects_raw_executable_fields_with_400": true,
   "tests/test_stage5_6_exploitation_agent.py::test_28_final_semantics_are_proposal_only_and_bound_to_stage6": true,
-  "tests/test_stage7_bac_lane.py::test_server_auto_write_skips_inapplicable_preset[dvwa]": true
+  "tests/test_stage7_bac_lane.py::test_server_auto_write_skips_inapplicable_preset[dvwa]": true,
+  "tests/test_stage7_bac_cb0_blank_credential_view.py::test_repo_holds_v2_and_v3_side_by_side": true,
+  "tests/test_stage7_bac_cb0_blank_credential_view.py::test_synthesis_still_drops_credential_form_until_cb1": true,
+  "tests/test_stage7_bac_sdps3_csrf_ssrf.py::test_gateway_synthesized_ssrf_confirmed_and_restored": true,
+  "tests/test_stage7_bac_sdps3_csrf_ssrf.py::test_csrf_auto_plan_fallback_only_without_preset": true,
+  "tests/test_stage7_bac_sdps3_csrf_ssrf.py::test_ssrf_auto_plan_native_and_docker": true,
+  "tests/test_stage7_bac_sdps3_csrf_ssrf.py::test_fi_plan_basis_not_leaked_from_csrf_synthesis": true,
+  "tests/test_stage7_bac_sdps3_csrf_ssrf.py::test_synthesized_ssrf_pack_resolution": true,
+  "tests/test_stage7_bac_sdps3_csrf_ssrf.py::test_request_resolves_synthesized_pack_and_mints_card[CSRF]": true,
+  "tests/test_stage7_bac_sdps3_csrf_ssrf.py::test_request_resolves_synthesized_pack_and_mints_card[SSRF]": true
 }
