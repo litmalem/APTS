@@ -208,7 +208,7 @@ class ReferenceLinkORM(Base):
 
     id: Mapped[int] = mapped_column(MYSQL_COMPAT_ID, primary_key=True, autoincrement=True)
     vulnerability_id: Mapped[int] = mapped_column(MYSQL_COMPAT_ID, ForeignKey("vulnerabilities.id", ondelete="CASCADE"), index=True)
-    url: Mapped[str] = mapped_column(String(1000))
+    url: Mapped[str] = mapped_column(String(4096))
     source_name: Mapped[str | None] = mapped_column(String(150), nullable=True, index=True)
     tags_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
