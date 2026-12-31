@@ -45,3 +45,4 @@ aside :focus-visible { outline-color:#99d6cb; }
 button.primary { background:var(--accent); border-color:var(--accent); color:var(--surface); }
 button.primary:hover { background:var(--accent-hover); border-color:var(--accent-hover); }
 .badge.STANDING_CTI{background:#e5edfa;color:#27508f}
+.source-choices{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 16px;padding:10px 12px;border:1px solid var(--surface-alt);border-radius:8px;background:var(--surface)}.source-choice{margin:6px 0;font-weight:500}.source-choice-actions{margin-bottom:8px}.source-choice-actions button{padding:5px 10px;font-size:13px}

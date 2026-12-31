@@ -22,14 +22,17 @@ POST_PATH = re.compile(r'^/api/governance/(?:console/(?:scopes|scopes/[A-Za-z0-9
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
 
+CTI_SOURCE_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}')
+
 class UpstreamError(Exception):
     def __init__(self, status, data): self.status, self.data = status, data
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
-    def __init__(self, port=8802, api_port=8770, mission_port=8780, *, quick_login_token=""):
+    def __init__(self, port=8802, api_port=8770, mission_port=8780, *, quick_login_token="", cti_port=8801):
         self.api_url = f'http://127.0.0.1:{api_port}'
         self.mission_url = f'http://127.0.0.1:{mission_port}'
+        self.cti_url = f'http://127.0.0.1:{cti_port}'
         self.quick_login_token = quick_login_token
         self.sessions = {}; self.login_attempts = []; self.lock = threading.Lock()
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
@@ -79,6 +82,35 @@ class Server(ThreadingHTTPServer):
         except (URLError, TimeoutError, OSError, ValueError):
             raise UpstreamError(503, {'detail': 'Mission Orchestrator tidak terjangkau; status tidak diketahui.'}) from None
 
+    def cti_sources(self):
+        """Read-only CTI source registry (Vulndesk Web) for scope-form choices.
+
+        Advisory only: it lists what can be ticked. Authorization still comes
+        from the scope contract that a human saves and GSS validates.
+        """
+        req = Request(self.cti_url + '/api/sources', headers={'Accept': 'application/json'})
+        try:
+            with self.opener.open(req, timeout=10) as response:
+                raw = response.read(2_000_001)
+            if len(raw) > 2_000_000: raise ValueError('too large')
+            data = json.loads(raw)
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError):
+            return {'available': False, 'items': [],
+                    'detail': 'Registry sumber CTI (Vulndesk Web) tidak terjangkau; isi Source ID secara manual.'}
+        rows = data.get('items') if isinstance(data, dict) else data
+        items, seen = [], set()
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict): continue
+            source_id = str(row.get('source_id') or '')
+            if not CTI_SOURCE_ID.fullmatch(source_id) or source_id in seen: continue
+            seen.add(source_id)
+            label = row.get('adapter_label') or row.get('display_name') or ''
+            items.append({'source_id': source_id, 'label': str(label)[:120],
+                          'enabled': row.get('enabled') is True,
+                          'trust_tier': str(row.get('trust_tier') or '')[:60]})
+        items.sort(key=lambda x: x['source_id'])
+        return {'available': True, 'items': items[:200]}
+
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
@@ -121,6 +153,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             me = self.server.upstream(PREFIX+'console/me', session['token'])
             if path == '/api/session': return self.reply(200, {**me, 'csrf':session['csrf']})
+            if path == '/api/cti/sources': return self.reply(200, self.server.cti_sources())
             if path == '/api/human/mission-attention':
                 query = parse_qs(urlsplit(self.path).query)
                 try: limit = max(1, min(int((query.get('limit') or ['50'])[0]), 200))
@@ -285,8 +318,8 @@ def local_quick_login_token():
 
 
 def run():
-    p = argparse.ArgumentParser(); p.add_argument('--port', type=int, default=8802); p.add_argument('--api-port', type=int, default=8770); p.add_argument('--mission-port', type=int, default=8780)
-    args = p.parse_args(); server = Server(args.port, args.api_port, args.mission_port, quick_login_token=local_quick_login_token())
+    p = argparse.ArgumentParser(); p.add_argument('--port', type=int, default=8802); p.add_argument('--api-port', type=int, default=8770); p.add_argument('--mission-port', type=int, default=8780); p.add_argument('--cti-port', type=int, default=8801)
+    args = p.parse_args(); server = Server(args.port, args.api_port, args.mission_port, quick_login_token=local_quick_login_token(), cti_port=args.cti_port)
     print(f'aptsGSS Web: http://127.0.0.1:{server.server_port}', flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass

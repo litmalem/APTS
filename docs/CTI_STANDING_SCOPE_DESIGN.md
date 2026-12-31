@@ -1,7 +1,7 @@
 # Desain: Standing Scope untuk CTI_SOURCE_READ
 
 Status: **S1–S5 diimplementasi (2026-12-31), belum di-commit.** S6 (live) menyusul.
-Migrasi `sql/05_*` **belum** diterapkan ke DB live (`aptsGS/data/governance.sqlite3`).
+Migrasi `sql/05_*` **sudah** diterapkan ke DB live (2026-12-31, backup `aptsGS/data/governance.before-standing-cti-20261231100840.sqlite3`); GSS sudah di-restart dengan kode baru.
 Tanggal: 2026-12-31
 
 Implementasi: `app/scope_binding.py` (fungsi murni), `app/models.py` (`binding_mode`,
@@ -10,7 +10,7 @@ Implementasi: `app/scope_binding.py` (fungsi murni), `app/models.py` (`binding_m
 `sql/05_standing_cti_scope.sql` + `_sqlite.sql`, `scripts/apply_standing_cti_scope_migration.py`,
 `tests/test_standing_cti_scope.py` (37 test). S5: `gss_web/static/app.js` + `style.css` (mode binding, prefix, badge STANDING CTI), `tests/test_standing_cti_scope_console.py` (4 test).
 
-**Peringatan sampai S6:** API GSS :8770 yang berjalan masih kode lama; jangan menyimpan scope STANDING_CTI dari konsol sebelum migrasi diterapkan dan GSS di-restart (kode lama akan mengabaikan field binding).
+**S6 LIVE tervalidasi (2026-12-31):** scope `scope-2aabcfc2-6ce3-4de7-9197-a8fec58b2427` (6 sumber, s/d 2027-01-31) dibuat manusia; ke-6 sumber Vulndesk `auto_update=true`. Misi `auto-cti-ctid-cve-attack-20261231132505-a7874bd3`: GSS ALLOW (ACTION_CONSTRAINT_ALLOW, SOURCE_ALLOWLIST_MATCH) + revalidasi lolos → COMPLETED, `last_success_at` 2026-12-31T13:25:14Z, HEALTHY.
 
 ## 1. Masalah
 
