@@ -464,7 +464,11 @@ def build_governance_scope_payload(
     permitted = []
     for capability_id, technique in (
             ('web_technology_fingerprinting','WEB_TECHNOLOGY_FINGERPRINT'),
-            ('web_surface_enumeration','BOUNDED_WEB_SURFACE_ENUMERATION')):
+            ('web_surface_enumeration','BOUNDED_WEB_SURFACE_ENUMERATION'),
+            # WS-DISC: projected only when the source scope names the exact
+            # technique AND the binding carries the discovery capability (added by
+            # the routing handoff under the same explicit-permission rule).
+            ('web_surface_discovery','BOUNDED_WEB_SURFACE_DISCOVERY')):
         wpt = next((c for c in binding_request['capabilities']
             if c['capability_id'] == capability_id and c['action_class'] == 'TARGET_RECON'
             and c['authorization_mode'] == 'REQUIRED' and not c['requires_human_approval']), None)

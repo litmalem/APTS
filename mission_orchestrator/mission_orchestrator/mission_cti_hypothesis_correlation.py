@@ -47,7 +47,35 @@ def _pentest_service(pentest):
     return AgenticPentestAcceptanceService()
 
 
-def deliver(service, mission_id: str, *, pentest=None) -> list[dict]:
+def _record_knowledge_absence(pentest, run, knowledge_run, orchestration_id, mission_id):
+    """Seal NO_APPLICABLE_KNOWLEDGE for this orchestration (additive, idempotent).
+
+    Non-fatal and fail-closed: on any error nothing is recorded and the orchestration
+    keeps its previous non-terminal status. Re-sweeps re-derive the same id (no-op);
+    a changed CTI basis yields a new id. A later hypothesis run always wins.
+    """
+    try:
+        from pentest_subsystem import knowledge_absence_contract as kc
+        from pentest_subsystem.knowledge_absence_repository import repository_for
+        repo = repository_for(pentest)
+        if repo is None:
+            return None
+        record = kc.build_absence(
+            orchestration_id=orchestration_id, mission_id=mission_id,
+            enumeration_run_id=run["enumeration_run_id"],
+            output_sha256=run["output"]["integrity"]["canonical_sha256"],
+            basis=kc.basis_from_run(knowledge_run))
+        if repo.save(record):
+            LOGGER.info("Enumeration -> Hypothesis NO_APPLICABLE_KNOWLEDGE orch=%s absence=%s",
+                        orchestration_id, record["absence_id"])
+        return record["absence_id"]
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("knowledge absence not recorded orch=%s reason=%s", orchestration_id, exc)
+        return None
+
+
+def deliver(service, mission_id: str, *, pentest=None, discovery_readiness=None,
+            enrich=None) -> list[dict]:
     """Run (or draft) exactly one Stage-5.4 hypothesis correlation per eligible
     enumeration run of this mission. Never raises for ordinary ineligibility."""
     if service.get_mission_state(mission_id)["mission_state"]["state"] != "RUNNING":
@@ -61,6 +89,17 @@ def deliver(service, mission_id: str, *, pentest=None) -> list[dict]:
         VulnerabilityHypothesisAgentIntegrityError,
     )
     from pentest_subsystem.cti_hypothesis_adapter import build_knowledge_items
+
+    # Bounded wait for governed surface-discovery round 1 (it may carry a JS-bundle
+    # framework version that narrows CVEs to the installed version). Correlation runs
+    # once per orchestration, so starting it before round 1 is sealed would lock in a
+    # version-unknown result. Fails open; after the window it proceeds as before.
+    if discovery_readiness is None:
+        from .mission_surface_discovery_wpt_delivery import round1_readiness as discovery_readiness
+    if discovery_readiness(service, mission_id) == "PENDING":
+        return [{"status": "waiting", "reason": "SURFACE_DISCOVERY_ROUND1_PENDING"}]
+
+    from pentest_subsystem.wpt_profile_source import enrich_run_with_sealed_profiles
 
     pentest = _pentest_service(pentest)
     runs = pentest.list_enumeration_runs(mission_id=mission_id, limit=500)
@@ -88,15 +127,22 @@ def deliver(service, mission_id: str, *, pentest=None) -> list[dict]:
         if run is None or not (run.get("output", {}) or {}).get("enumerated_assets"):
             continue
 
+        # AEP seam (same as the operator UI path): an EPHEMERAL enriched copy is used
+        # only to build knowledge_items; the payload below still binds the stored run.
+        knowledge_run = (enrich or enrich_run_with_sealed_profiles)(run)
         try:
-            knowledge_items = build_knowledge_items(run)
+            knowledge_items = build_knowledge_items(knowledge_run)
         except (URLError, TimeoutError, ValueError, VulnerabilityHypothesisAgentValidationError) as exc:
             outcome.append({"status": "waiting", "enumeration_run_id": enumeration_run_id, "reason": str(exc)})
             LOGGER.info("Enumeration -> Hypothesis waiting enum=%s reason=%s", enumeration_run_id, exc)
             continue
         if not knowledge_items:
-            outcome.append({"status": "no_knowledge", "orchestration_id": orchestration_id,
-                            "enumeration_run_id": enumeration_run_id})
+            entry = {"status": "no_knowledge", "orchestration_id": orchestration_id,
+                     "enumeration_run_id": enumeration_run_id}
+            if not _draft_mode():
+                entry["absence_id"] = _record_knowledge_absence(
+                    pentest, run, knowledge_run, orchestration_id, mission_id)
+            outcome.append(entry)
             continue
         if _draft_mode():
             outcome.append({"status": "drafted", "orchestration_id": orchestration_id,

@@ -27,6 +27,11 @@ import re
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
 
+try:  # package form (sandbox worker / services) or flat adapters/ on sys.path (tests)
+    from adapters import bundle_version_signatures as _bvs
+except ImportError:  # pragma: no cover - flat import layout
+    import bundle_version_signatures as _bvs
+
 SCHEMA_VERSION = 'web-surface-discovery-v1'
 APTS_WPT_SURFACE_DISCOVERY_V1 = 'APTS_WPT_SURFACE_DISCOVERY_V1'
 APTS_WPT_DISCOVERY_CONTEXT_V1 = 'APTS_WPT_DISCOVERY_CONTEXT_V1'
@@ -34,6 +39,11 @@ APTS_WPT_DISCOVERY_CONTEXT_V1 = 'APTS_WPT_DISCOVERY_CONTEXT_V1'
 # Bounded request limits (mirrored by the Stage 6 profile in tool_registry).
 MAX_SCRIPT_PATHS = 4
 MAX_D2_REQUESTS = 24
+# AV-C (live 2026-12-31): Angular core can live in a chunk the entry script imports
+# statically (rolldown/esbuild), not listed in the HTML. Round 1 records at most
+# this many same-origin static imports; round 2 fetches them (only when round 1
+# observed no framework version) before its endpoint verifications.
+MAX_SCRIPT_IMPORTS = 4
 SCRIPT_MAX_BYTES = 2_097_152
 TEXT_MAX_BYTES = 65_536
 
@@ -192,6 +202,35 @@ def derive_discovery_context(target: str, scope_prefix, enumeration_result: dict
 
 
 # --- request planning ----------------------------------------------------------
+_STATIC_IMPORT = re.compile(r'(?:\bfrom|\bimport)\s*["\'`]((?:\.{1,2}/|/)[^"\'`\s?#]{1,200}\.m?js)["\'`]')
+_RUNTIME_LIKE = re.compile(r'(?i)(runtime|polyfill)')
+
+
+def extract_script_imports(js_text: str, script_path: str) -> list:
+    """Same-origin STATIC import specifiers of one fetched script, resolved to paths.
+
+    Pure and bounded: only ``from"./x.js"`` / ``import"./x.js"`` forms (never
+    dynamic ``import(...)`` lazy chunks), relative or root-absolute, ``.js``/``.mjs``.
+    Order of first appearance; runtime/polyfill chunks are ranked last (they never
+    carry the framework core). Scope filtering happens in ``normalize_discovery``.
+    """
+    import posixpath
+    base = posixpath.dirname(script_path or '/') or '/'
+    seen, out = set(), []
+    for m in _STATIC_IMPORT.finditer((js_text or '')[:SCRIPT_MAX_BYTES]):
+        spec = m.group(1)
+        if '..' in spec.split('/'):
+            continue  # never climb out of the script's directory
+        path = spec if spec.startswith('/') else posixpath.normpath(posixpath.join(base, spec))
+        if not path.startswith('/') or '..' in path.split('/') or path in seen:
+            continue
+        seen.add(path)
+        out.append(path)
+        if len(out) >= 64:
+            break
+    return sorted(out, key=lambda p: (bool(_RUNTIME_LIKE.search(p.rsplit('/', 1)[-1])), out.index(p)))
+
+
 def plan_discovery_requests(target: str, round: int, discovery_context: dict,
                             round1_result: dict = None) -> list:
     if round not in (1, 2):
@@ -232,8 +271,11 @@ def plan_discovery_requests(target: str, round: int, discovery_context: dict,
         rank = source_rank.get(ep.get('source'), 9)
         if path not in candidates or rank < candidates[path]:
             candidates[path] = rank
-    ordered = sorted(candidates, key=lambda p: (candidates[p], p))[:MAX_D2_REQUESTS]
-    return [item(p, 'verify', TEXT_MAX_BYTES) for p in ordered]
+    imports = [p for p in ((round1_result or {}).get('script_imports') or [])
+               if isinstance(p, str) and p.startswith(prefix)][:MAX_SCRIPT_IMPORTS]
+    ordered = sorted(candidates, key=lambda p: (candidates[p], p))[:MAX_D2_REQUESTS - len(imports)]
+    return ([item(p, 'script', SCRIPT_MAX_BYTES) for p in imports]
+            + [item(p, 'verify', TEXT_MAX_BYTES) for p in ordered])
 
 
 # --- well-known parsers --------------------------------------------------------
@@ -615,6 +657,8 @@ def normalize_discovery(target: str, round: int, discovery_context: dict,
     root = None
     route_mode = 'unknown'
     root_html = ''
+    bundle_hits = []  # AV-1: (source_path, hits) — strings only, bodies never escape
+    import_candidates = []  # AV-C: static import paths of round-1 scripts
 
     def drop(value, reason):
         if len(dropped) < MAX_DROPPED:
@@ -700,6 +744,10 @@ def normalize_discovery(target: str, round: int, discovery_context: dict,
                 sources.append(_source_entry(resp))
             elif purpose == 'script':
                 surface = extract_js_surface(body)
+                spath = resp.get('path') or urlsplit(resp.get('url', '')).path or '/'
+                bundle_hits.append((spath, _bvs.scan_bundle(body)))
+                if not resp.get('truncated'):
+                    import_candidates.extend(extract_script_imports(body, spath))
                 resp = dict(resp)
                 resp['_extracted'] = {'client_routes': len(surface['client_routes']),
                                       'server_endpoints': len(surface['server_endpoints'])}
@@ -722,6 +770,12 @@ def normalize_discovery(target: str, round: int, discovery_context: dict,
                 add_route(r.get('route', '/'), r.get('source', 'js_router'),
                           r.get('parameters', []), r.get('source_url', ''))
         base = prior.get('baseline') or baseline
+        for resp in responses:
+            if isinstance(resp, dict) and resp.get('purpose') == 'script':
+                # AV-C: imported chunk — version scan only (bodies never escape).
+                spath = resp.get('path') or urlsplit(resp.get('url', '')).path or '/'
+                bundle_hits.append((spath, _bvs.scan_bundle(resp.get('body_text') or '')))
+                sources.append(_source_entry(resp))
         for resp in responses:
             if not isinstance(resp, dict) or resp.get('purpose') != 'verify':
                 continue
@@ -785,6 +839,25 @@ def normalize_discovery(target: str, round: int, discovery_context: dict,
                         'parameterized endpoints not requested',
                         'non-GET methods recorded, never requested'],
     }
+    # AV-1: framework versions read from bundles already captured above (no extra
+    # request). Emitted only when something was observed, so a result without a
+    # version finding stays byte-identical to the pre-AV shape.
+    technology_versions = _bvs.decide(bundle_hits)
+    if round == 1 and not any(t.get('status') == 'OBSERVED' for t in technology_versions or ()):
+        fetched = {s_['path'] for s_ in sources if s_['purpose'] == 'script'}
+        imports = []
+        for p in import_candidates:
+            if p in fetched or p in imports or _same_origin_path(target, p, prefix) is None:
+                continue
+            imports.append(p)
+        imports = sorted(imports, key=lambda p: (bool(_RUNTIME_LIKE.search(p.rsplit('/', 1)[-1])),
+                                                 imports.index(p)))[:MAX_SCRIPT_IMPORTS]
+        if imports:
+            result['script_imports'] = imports
+    if technology_versions:
+        result['technology_versions'] = technology_versions
+        result['limitations'].append('framework version is a literal observed in a same-origin '
+                                     'script, not runtime-verified')
     return result
 
 
@@ -802,6 +875,10 @@ def _parse_http_frame(raw: bytes):
             ctype = line.split(b':', 1)[1].strip().decode('latin-1', 'ignore')[:120]
             break
     return status, ctype, body
+
+
+NETWORK_BINDING_KEYS = ('connected', 'peer_ip', 'response_bytes', 'response_sha256',
+                        'byte_limit_reached')
 
 
 def parse_discovery_batch(observation: dict, data: bytes) -> dict:
@@ -842,4 +919,13 @@ def parse_discovery_batch(observation: dict, data: bytes) -> dict:
             'body_bytes_observed': len(body),
             'truncated': truncated,
         })
-    return normalize_discovery(target, round_no, ctx, responses, observation.get('round1_result'))
+    result = normalize_discovery(target, round_no, ctx, responses, observation.get('round1_result'))
+    # Network binding for the Stage 6 evidence capture (same shape as
+    # bounded_profile's): finalization compares it with the sealed
+    # NETWORK_OBSERVATION/TARGET_RESPONSE captures (live 2026-12-31: without it the
+    # runtime finalizer raised KeyError 'response_bytes' and no result sealed).
+    if all(k in observation for k in NETWORK_BINDING_KEYS):
+        binding = {k: observation[k] for k in NETWORK_BINDING_KEYS}
+        binding['http_status'] = responses[0]['status_code'] if responses else None
+        result['network_binding'] = binding
+    return result

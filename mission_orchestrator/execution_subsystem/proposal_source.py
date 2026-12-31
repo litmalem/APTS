@@ -38,6 +38,16 @@ from .execution_contract import (
 )
 
 
+
+# WPT governed-intake profile -> (proposing agent, role). Fingerprinting and
+# enumeration keep their historical identities byte-for-byte; discovery
+# (WS-DISC, BOUNDED_WEB_SURFACE_DISCOVERY) is an enumeration-phase action.
+_WPT_PROPOSING_AGENT = {
+    "fingerprinting": ("PENTEST_WPT_FINGERPRINTING_AGENT", "RECONNAISSANCE"),
+    "enumeration": ("PENTEST_WPT_ENUMERATION_AGENT", "ENUMERATION"),
+    "discovery": ("PENTEST_WPT_DISCOVERY_AGENT", "ENUMERATION"),
+}
+
 class PentestProposalSource:
     """Read an exact Stage-5.10 repository snapshot without initializing/migrating it.
 
@@ -446,7 +456,7 @@ class PentestProposalSource:
                 or record["intake"]["idempotency_key"] != intake["idempotency_key"]):
             raise ExecutionRequestIntegrityError("WPT intake record identity or seal mismatch")
         wpt = record["intake"]
-        if wpt["profile"] not in {"fingerprinting", "enumeration"}:
+        if wpt["profile"] not in {"fingerprinting", "enumeration", "discovery"}:
             raise ExecutionSourceRejected("Unsupported WPT execution profile")
         authority = WPTIntakeAuthoritySource().resolve(wpt)
         if (authority["execution_status"] != "EXECUTABLE"
@@ -465,7 +475,7 @@ class PentestProposalSource:
                                                        authority["pentest_id"], intake["idempotency_key"]),
             "mission_id": wpt["mission_id"], "task_id": wpt["task_id"],
             "pentest_id": authority["pentest_id"],
-            "proposing_agent": {"agent_id": "PENTEST_WPT_ENUMERATION_AGENT" if wpt["profile"] == "enumeration" else "PENTEST_WPT_FINGERPRINTING_AGENT", "role": "ENUMERATION" if wpt["profile"] == "enumeration" else "RECONNAISSANCE",
+            "proposing_agent": {"agent_id": _WPT_PROPOSING_AGENT[wpt["profile"]][0], "role": _WPT_PROPOSING_AGENT[wpt["profile"]][1],
                                 "orchestration_id": authority["orchestration_id"],
                                 "subtask_id": "wpt-intake-" + intake["wpt_intake_sha256"][:24]},
             "action": action, "target": wpt["target"],

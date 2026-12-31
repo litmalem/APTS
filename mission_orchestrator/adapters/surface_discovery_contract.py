@@ -31,6 +31,17 @@ VERIFICATIONS = {'CONFIRMED', 'SPA_FALLBACK', 'AUTH_REQUIRED', 'REDIRECT', 'NOT_
                  'SERVER_ERROR', 'UNVERIFIED_PARAMETERIZED', 'INCONCLUSIVE'}
 METHODS = {'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'}
 SCAN_STATUS = {'COMPLETED', 'PARTIAL', 'NO_RESPONSE'}
+# AV-1 (docs/RANCANGAN_VERSI_ANGULAR_DARI_BUNDLE_JS.md): OPTIONAL, additive key.
+# Present only when a framework version literal was read from a round-1 bundle;
+# each entry carries its own explicit schema tag. Absent -> the v1 shape exactly.
+TECH_VERSION = {'schema', 'product', 'status', 'version', 'signal', 'source_path',
+                'evidence', 'candidates'}
+TECH_VERSION_SCHEMA = 'apts-bundle-technology-version-v1'
+TECH_VERSION_PRODUCTS = {'Angular'}
+TECH_VERSION_STATUS = {'OBSERVED', 'AMBIGUOUS'}
+TECH_VERSION_SIGNALS = {'js.angular.ngversion_ref', 'js.angular.ngversion_literal', 'js.angular.license_banner',
+                        'js.angular.version_class'}
+_SEMVER_RE = re.compile(r'\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[0-9A-Za-z.]{1,40})?')
 
 
 def validate_discovery(v):
@@ -64,7 +75,7 @@ def validate_discovery(v):
         text(s, 500)
         check(s.startswith('/') and '#' not in s and '?' not in s)
 
-    check(isinstance(v, dict) and set(v) == TOP)
+    check(isinstance(v, dict) and TOP <= set(v) <= TOP | {'technology_versions', 'network_binding', 'script_imports'})
     check(v['schema_version'] == SCHEMA_VERSION and v['mode'] == 'discovery')
     check(v['round'] in (1, 2))
     u = urlsplit(v['target'])
@@ -145,6 +156,57 @@ def validate_discovery(v):
     for key, n in m.items():
         if key != 'scan_status':
             number(n)
+
+    if 'technology_versions' in v:
+        tvs = v['technology_versions']
+        # round 1 (listed scripts) or round 2 (AV-C: statically imported chunks)
+        check(v['round'] in (1, 2) and isinstance(tvs, list) and 1 <= len(tvs) <= 8)
+        script_paths = {s['path'] for s in sources if s['purpose'] == 'script'}
+        seen_products = set()
+        for t in tvs:
+            check(isinstance(t, dict) and set(t) == TECH_VERSION)
+            check(t['schema'] == TECH_VERSION_SCHEMA and t['product'] in TECH_VERSION_PRODUCTS)
+            check(t['product'] not in seen_products)
+            seen_products.add(t['product'])
+            check(t['status'] in TECH_VERSION_STATUS and t['signal'] in TECH_VERSION_SIGNALS)
+            path(t['source_path'])
+            check(t['source_path'] in script_paths)
+            text(t['evidence'], 200)
+            cands = t['candidates']
+            check(isinstance(cands, list) and 1 <= len(cands) <= 8 and cands == sorted(set(cands)))
+            for c in cands:
+                check(isinstance(c, str) and _SEMVER_RE.fullmatch(c) is not None)
+            if t['status'] == 'OBSERVED':
+                check(_SEMVER_RE.fullmatch(t['version']) is not None and cands == [t['version']])
+            else:
+                check(t['version'] == '' and len(cands) >= 2)
+
+    if 'script_imports' in v:
+        # AV-C: same-origin static imports of round-1 scripts, planned by round 2.
+        imps = v['script_imports']
+        check(v['round'] == 1 and isinstance(imps, list) and 1 <= len(imps) <= 4
+              and len(set(imps)) == len(imps))
+        fetched = {s['path'] for s in sources if s['purpose'] == 'script'}
+        for p in imps:
+            path(p)
+            check(p.endswith(('.js', '.mjs')) and p not in fetched)
+        check(not any(t.get('status') == 'OBSERVED' for t in v.get('technology_versions') or ()))
+
+    if 'network_binding' in v:
+        # Stage 6 evidence binding (same shape as the WTP profile result).
+        nb = v['network_binding']
+        check(isinstance(nb, dict) and set(nb) == {'connected', 'peer_ip', 'response_bytes',
+                                                    'response_sha256', 'byte_limit_reached',
+                                                    'http_status'})
+        check(type(nb['connected']) is bool and type(nb['byte_limit_reached']) is bool)
+        check(type(nb['response_bytes']) is int and 0 <= nb['response_bytes'] <= 16777216)
+        digest(nb['response_sha256'])
+        import ipaddress
+        try:
+            ipaddress.ip_address(nb['peer_ip'])
+        except (TypeError, ValueError):
+            check(False)
+        check(nb['http_status'] is None or type(nb['http_status']) is int and 100 <= nb['http_status'] <= 599)
 
     lim = v['limitations']
     check(isinstance(lim, list) and len(lim) <= 12)

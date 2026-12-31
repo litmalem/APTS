@@ -109,6 +109,15 @@ def sweep(service):
     cti_enumeration_delivery_sweep(service)
     from .mission_enumeration_wpt_delivery import sweep as enumeration_wpt_delivery_sweep
     enumeration_wpt_delivery_sweep(service)
+    # APTS_WPT_SURFACE_DISCOVERY (LAB-only by default; env overrides). Sealed WPT
+    # enumeration -> governed surface-discovery round 1 -> round 2 intakes. Proposals
+    # only: Stage 6.5 keeps authorization and the collector. Runs BEFORE Stage-5.4 so a
+    # round-1 bundle framework version can reach CVE correlation. Non-fatal.
+    try:
+        from .mission_surface_discovery_wpt_delivery import sweep as surface_discovery_wpt_delivery_sweep
+        surface_discovery_wpt_delivery_sweep(service)
+    except Exception:
+        logging.getLogger(__name__).exception('Surface discovery sweep failed')
     # APTS_AUTONOMOUS_CTI_HYPOTHESIS_CORRELATION. Enumeration -> Vulnerability
     # Hypothesis (Stage 5.4). Modeling only; no target I/O, no Stage 6, no finding.
     from .mission_cti_hypothesis_correlation import sweep as cti_hypothesis_correlation_sweep

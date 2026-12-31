@@ -175,4 +175,8 @@ def verify_evidence(value):
 def observation_network_binding(observation):
     if isinstance(observation,dict) and observation.get("schema_version") in ("web-technology-observation-v4","web-technology-observation-v5"):
         return observation["network_binding"]
+    # WS-DISC: the discovery result carries the same binding (optional field).
+    if (isinstance(observation,dict) and observation.get("schema_version")=="web-surface-discovery-v1"
+            and isinstance(observation.get("network_binding"),dict)):
+        return observation["network_binding"]
     return observation

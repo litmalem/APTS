@@ -154,4 +154,9 @@ def test_d4_panel_renders_ssrf_diag():
     html = open(os.path.join(root, "pentest_web", "bac.html"), encoding="utf-8").read()
     assert "SSRF_PLAN_REASON" in js and "ssrf_form_skips" in js and "res.body.auto_diag" in js
     assert "saat ini Juice" not in js
-    assert "bac.js?v=ssrf-diag-1" in html
+    # D5: explicit "checked, nothing found" verdict — only when the server really evaluated it
+    # (ledger NO_PACK row) against a valid, current synthesis with no eligible sink.
+    assert "Sudah dilakukan pengecekan dan tidak ditemukan celah SSRF." in js
+    assert 'auto.no_pack && diag && diag.plan_reason === "NO_PRESET_AND_NO_SYNTH_PACK"' in js
+    assert "dicek · tidak ditemukan celah" in js
+    assert "bac.js?v=ssrf-diag-2" in html

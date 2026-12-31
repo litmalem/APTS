@@ -109,7 +109,7 @@ def test_p6_panel_wired():
     js = open(os.path.join(WEB, "bac.js"), encoding="utf-8").read()
     html = open(os.path.join(WEB, "bac.html"), encoding="utf-8").read()
     assert "res.body.auto_diag" in js and "CSRF_PLAN_REASON" in js and "csrfShapeBadge" in js
-    assert "bac.js?v=ssrf-diag-1" in html
+    assert "bac.js?v=ssrf-diag-2" in html
 
 
 if __name__ == "__main__":

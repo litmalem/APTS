@@ -1,0 +1,1 @@
+function zS(e,n){let o=e?[`ng-version`,`22.1.1`]:rw(n);return o}export{zS as a};

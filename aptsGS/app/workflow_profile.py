@@ -46,7 +46,11 @@ WPT_RECON_TECHNIQUES = (
 )
 # Shared Mission/task network-request budget for the recon tier. It must cover one
 # fingerprinting pass plus one bounded enumeration pass within the same task.
-WPT_RECON_BUDGET = 12
+# 12 -> 16 (operator governance decision 2026-12-31, AV-C): FP 2 + enumeration 5 +
+# discovery round 1 (5) used all 12, leaving none for round 2 to fetch the
+# statically imported chunk that carries the framework version (<=4 GETs). Applies
+# to newly authored scopes only; existing scope versions keep their sealed budget.
+WPT_RECON_BUDGET = 16
 BLOCKED_ACTION_CLASSES = frozenset({
     "TARGET_ENUMERATION",
     "CONTROLLED_EXPLOITATION",

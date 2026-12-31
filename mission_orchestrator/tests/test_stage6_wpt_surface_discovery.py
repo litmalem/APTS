@@ -174,3 +174,25 @@ STAGE_6_WPT_DISCOVERY_ACCEPTANCE = True
 if __name__ == '__main__':
     import sys
     sys.exit(pytest.main([__file__, '-q']))
+
+
+# W6 (live 2026-12-31): Stage 6 finalization compares the sealed network captures
+# with observation_network_binding(result.observation). The discovery result must
+# carry that binding, otherwise finalize raised KeyError 'response_bytes' and the
+# round-1 result never sealed.
+def test_discovery_result_carries_stage6_network_binding(site):
+    from execution_subsystem.evidence_contract import observation_network_binding
+    target, raw, result = _run(site)
+    nb = result['network_binding']
+    assert validate_discovery(result) == result
+    assert nb['response_bytes'] == raw['response_bytes']
+    assert nb['response_sha256'] == raw['response_sha256']
+    assert nb['byte_limit_reached'] == raw['byte_limit_reached']
+    assert nb['http_status'] == result['sources'][0]['status_code']
+    assert observation_network_binding(result) is nb
+    # the binding is metadata only: no body leaks through it
+    assert set(nb) == {'connected', 'peer_ip', 'response_bytes', 'response_sha256',
+                       'byte_limit_reached', 'http_status'}
+    tampered = {**result, 'network_binding': {**nb, 'response_sha256': 'x'}}
+    with pytest.raises(ValueError):
+        validate_discovery(tampered)

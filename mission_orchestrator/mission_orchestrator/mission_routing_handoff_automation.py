@@ -414,6 +414,37 @@ def automatic_recon_binding_policy(scope_contract: dict, source: dict) -> tuple[
     return True, 'EXPLICIT_GSS_TARGET_RECON_ALLOW'
 
 
+def wpt_followup_capabilities(execution_rules: list) -> list:
+    """WPT follow-up capabilities the source scope explicitly permits (pure).
+
+    Enumeration and (WS-DISC) bounded surface discovery each follow the identical
+    explicit-permission rule: every TARGET_RECON execution rule must ALLOW without
+    approval, name the exact technique, not prohibit it, carry no foreign
+    execution profile and permit GET. Discovery's per-profile cap is the Stage 6
+    profile limit (24); the mission WPT budget and the projected execution route
+    still bound it (tighten-only). Never grants anything the source did not name.
+    """
+    out = []
+    for capability_id, technique, profile, cap in (
+            ('web_surface_enumeration', 'BOUNDED_WEB_SURFACE_ENUMERATION', 'wpt.bounded-enumeration.v1', 5),
+            ('web_surface_discovery', 'BOUNDED_WEB_SURFACE_DISCOVERY', 'wpt.bounded-surface-discovery.v1', 24)):
+        if not (execution_rules and all(r.get('effect') == 'ALLOW' and not r.get('requires_approval')
+                and technique in (r.get('constraints') or {}).get('allowed_techniques', [])
+                and technique not in (r.get('constraints') or {}).get('prohibited_techniques', [])
+                and (r.get('constraints') or {}).get('execution_profile') in (None, profile)
+                and 'GET' in (r.get('constraints') or {}).get('allowed_methods', ['GET'])
+                for r in execution_rules)):
+            continue
+        out.append({
+            'capability_id': capability_id, 'subject_component': 'PENTEST-SUB01',
+            'action_class': 'TARGET_RECON', 'action_name': capability_id,
+            'authorization_mode': 'REQUIRED', 'resource_types': ['URL'], 'max_risk_level': 'LOW',
+            'requires_human_approval': False, 'constraints': {'execution_profile': profile,
+                'max_requests': cap, 'allowed_methods': ['GET'], 'state_changing_requests': False}})
+    return out
+
+
+
 def _ensure_pentest_governance_binding(service, mission_id: str, route: dict) -> dict:
     """Create a narrow capability definition from current GSS scope, if absent.
 
@@ -502,19 +533,7 @@ def _ensure_pentest_governance_binding(service, mission_id: str, route: dict) ->
     rules = ((scope_record['contract'].get('metadata') or {}).get('gss_scope_sync') or {}).get('action_constraints') or []
     execution_rules = [r for r in rules if r.get('action_class') == 'TARGET_RECON'
         and r.get('action_name') in ('AUTHORIZE_TARGET_EXECUTION','*')]
-    technique = 'BOUNDED_WEB_SURFACE_ENUMERATION'
-    if (execution_rules and all(r.get('effect') == 'ALLOW' and not r.get('requires_approval')
-            and technique in (r.get('constraints') or {}).get('allowed_techniques', [])
-            and technique not in (r.get('constraints') or {}).get('prohibited_techniques', [])
-            and (r.get('constraints') or {}).get('execution_profile') in (None,'wpt.bounded-enumeration.v1')
-            and 'GET' in (r.get('constraints') or {}).get('allowed_methods',['GET'])
-            for r in execution_rules)):
-        request['capabilities'].append({
-            'capability_id':'web_surface_enumeration','subject_component':'PENTEST-SUB01',
-            'action_class':'TARGET_RECON','action_name':'web_surface_enumeration',
-            'authorization_mode':'REQUIRED','resource_types':['URL'],'max_risk_level':'LOW',
-            'requires_human_approval':False,'constraints':{'execution_profile':'wpt.bounded-enumeration.v1',
-                'max_requests':5,'allowed_methods':['GET'],'state_changing_requests':False}})
+    request['capabilities'].extend(wpt_followup_capabilities(execution_rules))
     # Add the governed validation capability only when the source scope explicitly
     # authorizes a safe, read-only VULNERABILITY_VALIDATION execution technique for
     # the target. Recon-only scopes never gain validation authority. This never
