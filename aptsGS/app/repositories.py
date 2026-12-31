@@ -6,6 +6,7 @@ from typing import Any, Dict, Iterable, Optional
 from .db import Db, to_json
 from .utils import safe_json_loads
 from .approval_auth import ApprovalAccessError
+from .scope_binding import SCOPE_BINDING_MISSION, SCOPE_BINDING_MODES
 
 
 class GovernanceRepository:
@@ -26,6 +27,26 @@ class GovernanceRepository:
 
     # ---------- Scope / RoE ----------
     def insert_scope_contract(self, row: dict) -> None:
+        binding_mode = str(row.get("binding_mode") or SCOPE_BINDING_MISSION)
+        if binding_mode != SCOPE_BINDING_MISSION:
+            # Standing scopes need the 05_standing_cti_scope migration; without
+            # the columns this INSERT fails closed instead of storing a scope
+            # that would later be read back as mission-bound.
+            self.db.execute(
+                """
+                INSERT INTO gov_scope_contracts
+                    (scope_contract_id, mission_id, binding_mode, mission_id_prefix, name, status,
+                     policy_set_id, version, valid_from, valid_until, created_by, approved_by,
+                     approved_at, metadata_json, contract_hash, created_at, updated_at)
+                VALUES
+                    (%(scope_contract_id)s, %(mission_id)s, %(binding_mode)s, %(mission_id_prefix)s,
+                     %(name)s, %(status)s, %(policy_set_id)s, %(version)s, %(valid_from)s,
+                     %(valid_until)s, %(created_by)s, %(approved_by)s, %(approved_at)s,
+                     %(metadata_json)s, %(contract_hash)s, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """,
+                row,
+            )
+            return
         self.db.execute(
             """
             INSERT INTO gov_scope_contracts
@@ -92,6 +113,13 @@ class GovernanceRepository:
         )
         if not row:
             return None
+        # Databases without the 05 migration have no binding columns: every
+        # stored scope is mission-bound. Unknown values are corrupt -> fail.
+        binding_mode = str(row.get("binding_mode") or SCOPE_BINDING_MISSION).upper()
+        if binding_mode not in SCOPE_BINDING_MODES:
+            raise ValueError("gov_scope_contracts.binding_mode is invalid")
+        row["binding_mode"] = binding_mode
+        row["mission_id_prefix"] = row.get("mission_id_prefix") or None
         row["metadata"] = safe_json_loads(row.pop("metadata_json", None), {}) or {}
         row["targets"] = self.db.fetch_all(
             "SELECT * FROM gov_scope_targets WHERE scope_contract_id=%(id)s ORDER BY id",
@@ -138,7 +166,12 @@ class GovernanceRepository:
             """,
             {"mission_id": mission_id},
         )
-        return self.get_scope_contract(row["scope_contract_id"]) if row else None
+        scope = self.get_scope_contract(row["scope_contract_id"]) if row else None
+        # A standing scope is never resolved implicitly from a mission ID; it
+        # applies only when a request names it explicitly.
+        if scope and scope.get("binding_mode") != SCOPE_BINDING_MISSION:
+            return None
+        return scope
 
     def find_action_constraint(self, scope_contract_id: str, action_class: str, action_name: str) -> Optional[dict]:
         row = self.db.fetch_one(

@@ -37,6 +37,11 @@ class ActionClass(str, Enum):
     DESTRUCTIVE_ACTION = "DESTRUCTIVE_ACTION"
 
 
+class ScopeBindingMode(str, Enum):
+    MISSION = "MISSION"
+    STANDING_CTI = "STANDING_CTI"
+
+
 class ScopeTargetInput(BaseModel):
     target_type: str = Field(description="IP, CIDR, HOST, DOMAIN, URL, APPLICATION, OTHER")
     target_value: str
@@ -79,6 +84,28 @@ class ScopeContractCreate(BaseModel):
     sources: List[ScopeSourceInput] = Field(default_factory=list)
     action_constraints: List[ActionConstraintInput] = Field(default_factory=list)
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    # docs/CTI_STANDING_SCOPE_DESIGN.md: MISSION (default, legacy) or STANDING_CTI.
+    binding_mode: ScopeBindingMode = Field(default_factory=lambda: ScopeBindingMode.MISSION)
+    mission_id_prefix: Optional[str] = None
+
+    @model_validator(mode="after")
+    def validate_scope_binding(self):
+        from datetime import timezone
+        from .scope_binding import standing_scope_problems
+        problems = standing_scope_problems(
+            binding_mode=self.binding_mode.value,
+            mission_id_prefix=self.mission_id_prefix,
+            valid_from=self.valid_from,
+            valid_until=self.valid_until,
+            approved_by=self.approved_by,
+            targets=[t.model_dump(mode="json") for t in self.targets],
+            sources=[s.model_dump(mode="json") for s in self.sources],
+            action_constraints=[c.model_dump(mode="json") for c in self.action_constraints],
+            now=datetime.now(timezone.utc),
+        )
+        if problems:
+            raise ValueError("Invalid scope binding: " + ", ".join(problems))
+        return self
 
     @model_validator(mode="after")
     def validate_allowed_delegation_contract(self):

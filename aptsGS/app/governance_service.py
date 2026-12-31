@@ -28,6 +28,13 @@ from .utils import new_id, sha256_json
 from .execution_revalidation import prepare_execution_evaluation, execution_risk_context, apply_execution_checks
 from .delegation_profile import scope_action_constraints_with_profiles
 from .workflow_profile import apply_workflow_profile
+from .scope_binding import (
+    SCOPE_BINDING_MISSION,
+    SCOPE_HASH_SCHEMA_STANDING,
+    binding_mode_of,
+    scope_mission_binding,
+    standing_scope_problems,
+)
 
 
 class GovernanceError(RuntimeError):
@@ -119,11 +126,35 @@ class GovernanceService:
             "action_constraints": action_constraints,
             "metadata": metadata,
         }
+        binding_mode = request.binding_mode.value
+        if binding_mode != SCOPE_BINDING_MISSION:
+            # Re-check after workflow/delegation profiles may have added rules,
+            # using the effective validity window that will be stored.
+            problems = standing_scope_problems(
+                binding_mode=binding_mode,
+                mission_id_prefix=request.mission_id_prefix,
+                valid_from=valid_from,
+                valid_until=valid_until,
+                approved_by=request.approved_by,
+                targets=contract_payload["targets"],
+                sources=contract_payload["sources"],
+                action_constraints=action_constraints,
+                now=datetime.now(timezone.utc),
+            )
+            if problems:
+                raise GovernanceError("Invalid standing scope: " + ", ".join(problems))
+            # Version-bumped hash core: only standing scopes carry the binding
+            # fields, so every mission-bound contract keeps its existing hash.
+            contract_payload["binding_mode"] = binding_mode
+            contract_payload["mission_id_prefix"] = request.mission_id_prefix
+            contract_payload["hash_schema"] = SCOPE_HASH_SCHEMA_STANDING
         contract_hash = sha256_json(contract_payload)
 
         self.repo.insert_scope_contract({
             "scope_contract_id": scope_contract_id,
             "mission_id": request.mission_id,
+            "binding_mode": binding_mode,
+            "mission_id_prefix": request.mission_id_prefix if binding_mode != SCOPE_BINDING_MISSION else None,
             "name": request.name,
             "status": "ACTIVE",
             "policy_set_id": request.policy_set_id,
@@ -194,7 +225,11 @@ class GovernanceService:
                 "contract_hash": contract_hash,
             },
         )
-        return self.repo.get_scope_contract(scope_contract_id) or contract_payload
+        stored = self.repo.get_scope_contract(scope_contract_id)
+        if binding_mode != SCOPE_BINDING_MISSION and binding_mode_of(stored) != binding_mode:
+            # Never leave a standing request stored as something else.
+            raise GovernanceError("Standing scope binding was not persisted; apply sql/05 migration")
+        return stored or contract_payload
 
     # ---------- Authorization ----------
     def evaluate_authorization(
@@ -325,8 +360,17 @@ class GovernanceService:
             "policy_set_id": policy_set_id,
             "version": None,
         }
-        if scope and scope.get("mission_id") != request.mission_id:
-            gate = GateResult(Decision.DENY, ["SCOPE_MISSION_MISMATCH"])
+        if scope:
+            binding = scope_mission_binding(
+                scope,
+                mission_id=request.mission_id,
+                action_class=request.action_class,
+                subject_component=request.subject_component,
+                resource_type=request.resource_type,
+                named_scope_contract_id=request.scope_contract_id,
+            )
+            if not binding.matched:
+                gate = GateResult(Decision.DENY, list(binding.reasons))
         if not self._policy_active(current_policy):
             gate = GateResult(Decision.DENY, ["NO_ACTIVE_POLICY_SET"])
 
@@ -957,8 +1001,19 @@ class GovernanceService:
         if not scope:
             reasons.append("CURRENT_SCOPE_NOT_FOUND")
         else:
-            if str(scope.get("mission_id") or "") != request.mission_id:
-                reasons.append("CURRENT_SCOPE_MISSION_MISMATCH")
+            # Bind against the stored authorization request (authoritative
+            # record of what was asked), not caller-supplied revalidation fields.
+            stored_request = auth_request or {}
+            binding = scope_mission_binding(
+                scope,
+                mission_id=request.mission_id,
+                action_class=stored_request.get("action_class"),
+                subject_component=stored_request.get("subject_component"),
+                resource_type=stored_request.get("resource_type"),
+                named_scope_contract_id=stored_request.get("scope_contract_id"),
+            )
+            if not binding.matched:
+                reasons.extend("CURRENT_" + code for code in binding.reasons)
             if not self._scope_active(scope):
                 reasons.append("CURRENT_SCOPE_NOT_ACTIVE")
             if int(scope.get("version") or -1) != int(decision_scope_version or -1):

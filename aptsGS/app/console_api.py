@@ -144,6 +144,8 @@ def create_router(get_service):
                 if not old: raise HTTPException(404, 'Previous scope not found')
                 if old['status'] != 'ACTIVE' or old['version'] != body.expected_version: raise HTTPException(409, 'Scope changed; refresh before revising')
                 if old['mission_id'] != contract.mission_id: raise HTTPException(422, 'Revision must retain mission identity')
+                if str(old.get('binding_mode') or 'MISSION').upper() != contract.binding_mode.value:
+                    raise HTTPException(422, 'Revision must retain scope binding mode')
                 version = old['version'] + 1
                 previous_metadata = old.get('metadata') or json.loads(old.get('metadata_json') or '{}')
                 metadata['supersedes_scope_id'] = body.previous_id

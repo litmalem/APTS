@@ -4,7 +4,9 @@ Closes the hop that mission_cti_enumeration_delivery deliberately stops short of
 ("does NOT advance Vulnerability Hypothesis"): once an enumeration run is
 COMPLETED (authoritative enumerated-asset model), this worker pulls real CVE
 advisories from the local VulnDesk Pentest Enrichment API for the asset's CPEs,
-projects them into Stage-5.4 knowledge_items, and runs the Vulnerability
+projects them into Stage-5.4 knowledge_items -- plus surface-gated CWE weakness
+seeds (knowledge_packs.weakness_seeds, same source as the operator UI path) for
+CVE-less targets -- and runs the Vulnerability
 Hypothesis correlation -- without an operator click.
 
 Safety posture (why full-auto is acceptable here):
@@ -74,6 +76,17 @@ def _record_knowledge_absence(pentest, run, knowledge_run, orchestration_id, mis
         return None
 
 
+def _weakness_knowledge_items(knowledge_run) -> list[dict]:
+    """CWE WEAKNESS_PATTERN seeds for CVE-less targets — same source as the operator UI
+    path (pentest_subsystem.web_ui). Every seed is gated against the observed
+    enumeration surface, so a run exposing no matching surface yields [] (unchanged
+    behaviour). Modeling only: no target I/O, no authorization; hypotheses stay
+    OPEN/UNVALIDATED until Stage-6 controlled validation."""
+    from pentest_subsystem.cti_hypothesis_adapter import build_weakness_knowledge_items
+    from pentest_subsystem.knowledge_packs import weakness_seeds
+    return build_weakness_knowledge_items(knowledge_run, weakness_seeds()) or []
+
+
 def deliver(service, mission_id: str, *, pentest=None, discovery_readiness=None,
             enrich=None) -> list[dict]:
     """Run (or draft) exactly one Stage-5.4 hypothesis correlation per eligible
@@ -132,6 +145,13 @@ def deliver(service, mission_id: str, *, pentest=None, discovery_readiness=None,
         knowledge_run = (enrich or enrich_run_with_sealed_profiles)(run)
         try:
             knowledge_items = build_knowledge_items(knowledge_run)
+            weakness_count = 0
+            weakness_items = _weakness_knowledge_items(knowledge_run)
+            if weakness_items:
+                seen_ids = {it.get("knowledge_id") for it in knowledge_items}
+                extra = [it for it in weakness_items if it.get("knowledge_id") not in seen_ids]
+                knowledge_items = knowledge_items + extra
+                weakness_count = len(extra)
         except (URLError, TimeoutError, ValueError, VulnerabilityHypothesisAgentValidationError) as exc:
             outcome.append({"status": "waiting", "enumeration_run_id": enumeration_run_id, "reason": str(exc)})
             LOGGER.info("Enumeration -> Hypothesis waiting enum=%s reason=%s", enumeration_run_id, exc)
@@ -165,6 +185,11 @@ def deliver(service, mission_id: str, *, pentest=None, discovery_readiness=None,
             "knowledge_items": knowledge_items,
             "metadata": {"source": "mission_auto_cti_hypothesis", "bridge": "vulndesk_resolve_cpe"},
         }
+        if weakness_count:
+            # Only when CWE seeds contributed: a CVE-only payload stays byte-identical.
+            from pentest_subsystem.knowledge_packs import WEAKNESS_SEED_REGISTRY_VERSION
+            payload["metadata"]["weakness_seed_registry"] = WEAKNESS_SEED_REGISTRY_VERSION
+            payload["metadata"]["weakness_item_count"] = weakness_count
         try:
             result = pentest.run_vulnerability_hypothesis(orchestration_id, payload)
         except (VulnerabilityHypothesisAgentConflict, VulnerabilityHypothesisAgentValidationError,
