@@ -29,7 +29,8 @@ def test_default_registry_is_generic_not_webgoat():
     # The per-target WebGoat pack is no longer the mechanism (kept for reference).
     seeds = weakness_seeds()
     ids = {s["knowledge_id"] for s in seeds}
-    assert ids and all(i.startswith("weakness-generic-") for i in ids)
+    # v3 adds the target-agnostic SURFACE_CANDIDATE tier (weakness-candidate-*).
+    assert ids and all(i.startswith(("weakness-generic-", "weakness-candidate-")) for i in ids)
     assert not ({s["knowledge_id"] for s in WEBGOAT_WEAKNESS_SEEDS} & ids)
     assert all(isinstance(s.get("match"), dict) and any(s["match"].values()) for s in seeds)
 

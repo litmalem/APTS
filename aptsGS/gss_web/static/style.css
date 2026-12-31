@@ -44,3 +44,4 @@ aside :focus-visible { outline-color:#99d6cb; }
 .brand-mark { background:var(--accent); color:var(--surface); }
 button.primary { background:var(--accent); border-color:var(--accent); color:var(--surface); }
 button.primary:hover { background:var(--accent-hover); border-color:var(--accent-hover); }
+.badge.STANDING_CTI{background:#e5edfa;color:#27508f}

@@ -16,7 +16,39 @@ tetap memakai EVIDENCE Stage 4.9 milik aset. Test `tests/test_stage5_4_surface_s
 (gate `STAGE_5_4_SURFACE_SUPPLEMENT_BINDING_ACCEPTANCE`, 19).
 *Deviasi sengaja:* `canonical_vulnerability_hypothesis_agent_definition` (`run_request_schema_version`) tidak diubah,
 supaya hash kontrak/definisi agen tidak ikut berubah berantai. Konstanta v2 diekspor terpisah.
-Belum di-wiring (S4). S3, S4 dan S5 menyusul.
+**S3 SELESAI** (belum commit): registry `weakness-seed-registry-v3-surface-candidate`; katalog
+`knowledge-pack-generic-weakness-v2-surface-candidate`, dengan `GENERIC_CANDIDATE_SEEDS`
+(`weakness-candidate-object-ref-authz` CWE-639, `…-state-change-authz` CWE-862, `…-state-change-csrf` CWE-352).
+Interpreter tertutup di `cti_hypothesis_adapter`: nilai tri-state `"UNOBSERVED"`, `any_of`
+(maksimal 8; bentuk rusak tidak pernah cocok), dan fitur `path_parameterized`. Confidence kandidat dibatasi 0.3.
+D4 ditegakkan di `exploit_tool_dispatch_service`: path yang **seluruhnya** berisi hipotesis kandidat dicatat
+`RANKING_ONLY` (tanpa adapter, tanpa kartu L3); `summary.ranking_only` hanya muncul bila > 0. UI exploitation
+menampilkan "Hanya ranking (kandidat permukaan)". Gate `STAGE_5_4_SURFACE_CANDIDATE_SEED_ACCEPTANCE`
+(`tests/test_surface_candidate_seeds_s3.py`, 11). Gate WS2/WebGoat/auto-correlation diperbarui secara eksplisit
+untuk v3: sebuah form POST kini juga menjadi kandidat CWE-862.
+*Batasan:* jalur Stage-6 read-only probe (Jalur 1) dan online loop tidak diubah. D4 hanya berlaku untuk dispatch tool (BAC Lane/CAE).
+**S4 SELESAI** (belum commit): worker otomatis dan UI (`analyze_vulnerability_hypothesis_from_ui`) memanggil
+`surface_supplement_service.ensure_for_run` untuk run yang tersimpan, membangun seed dengan suplemen, dan
+mengirim request v2 + `surface_supplement` **hanya** bila ada endpoint yang bergantung pada suplemen
+(`supplement_ref_if_used`). Selain itu request tetap v1. Gate `STAGE_5_4_SURFACE_SUPPLEMENT_WIRING_ACCEPTANCE`
+(`tests/test_surface_supplement_wiring_s4.py`, 6, end-to-end terhadap repository Stage 5.4 asli).
+Uji coba baca-saja pada data 453ffb0a: 3 item kandidat (6 endpoint object-ref, 8 endpoint yang mengubah state), ref diperlukan.
+**S5 LIVE (2026-12-31)**, mission `mission-gmo-6711ad3e-534d-4d79-967b-8ca63d096fac` (Juice, LAB, :3000),
+orkestrasi `paorch-65355366…`:
+- Suplemen `surfsup-8b3486d992ca…`: 26 elemen dari disc1 r1 dan disc2 r2, seal terverifikasi.
+- Stage 5.4: request **v2** dengan ref suplemen; metadata `weakness-seed-registry-v3-surface-candidate`, 3 item.
+  `hyprun-fd6d2138…` menghasilkan 3 hipotesis OPEN/UNVALIDATED, confidence 0.3, dimensi `surface_endpoint`
+  (object-ref 6 endpoint, state-change-authz 8, state-change-csrf 8); output terverifikasi.
+  Ini menggantikan `NO_APPLICABLE_KNOWLEDGE` sebelumnya.
+- Hilir: attack path 6 kandidat path. Exploitation: 6 proposal, semuanya `BLOCKED_BY_SCOPE_ROE`.
+- Tool dispatch (diputar ulang PLAN-ONLY): 3/3 `RANKING_ONLY`, 0 adapter, 0 L3, jadi D4 terpenuhi di jalur dispatch.
+- **Temuan di luar D4 (gap):**
+  (1) probe read-only Stage-6 (Jalur 1) tetap berjalan: 1 request GET/HEAD ke loopback, 3 path INCONCLUSIVE;
+  (2) seam `exploitation_finalize` BAC Lane auto-READ (`maybe_server_auto_*`) membuat kartu L3
+  `l3appr-337aaa51…` (AWAITING_L3, belum ada kirim). Auto-CSRF berstatus `WRITE_NOT_ARMED`.
+  Kedua jalur ini dulu tak terjangkau karena pipeline berhenti di 5.4. Kandidat kini membuka jalur tersebut.
+  **Keputusan operator (2026-12-31): DIBIARKAN.** Kedua jalur dinilai aman: Jalur 1 hanya read-only GET/HEAD
+  ke loopback, sedangkan BAC auto-READ tetap butuh persetujuan L3 manusia sebelum ada kirim. D4 dibatasi pada tool dispatch.
 Pemicu: mission `mission-gmo-453ffb0a…` (Juice) berakhir `NO_APPLICABLE_KNOWLEDGE`
 walau discovery menemukan 26 endpoint server + 12 route klien. Worker otomatis sudah
 memakai seed CWE (perubahan sebelumnya), tetapi hasilnya tetap 0.

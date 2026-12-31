@@ -93,10 +93,11 @@ def test_cve_less_surface_runs_hypothesis_with_weakness_seed(tmp_path, corr, mon
     assert out[0]["status"] == "COMPLETED" and out[0]["authorization_minted"] is False
     (payload,) = p.payloads
     ids = [it["knowledge_id"] for it in payload["knowledge_items"]]
-    assert ids == ["weakness-generic-csrf"]
+    # registry v3: the POST form is also a state-changing CWE-862 surface candidate.
+    assert ids == ["weakness-generic-csrf", "weakness-candidate-state-change-authz"]
     from pentest_subsystem.knowledge_packs import WEAKNESS_SEED_REGISTRY_VERSION, weakness_seeds
     assert payload["metadata"]["weakness_seed_registry"] == WEAKNESS_SEED_REGISTRY_VERSION
-    assert payload["metadata"]["weakness_item_count"] == 1
+    assert payload["metadata"]["weakness_item_count"] == 2
     # Same projection as the operator UI path (shared adapter + seed registry).
     assert payload["knowledge_items"] == cti.build_weakness_knowledge_items(_run(True), weakness_seeds())
 
@@ -126,5 +127,7 @@ def test_weakness_items_do_not_duplicate_ids(tmp_path, corr, monkeypatch):
     p = _Pentest(tmp_path / "pentest.db", _run(with_form=True))
     _deliver(corr_mod, p)
     (payload,) = p.payloads
-    assert payload["knowledge_items"] == [dup]
-    assert "weakness_seed_registry" not in payload["metadata"]
+    ids = [it["knowledge_id"] for it in payload["knowledge_items"]]
+    assert ids == ["weakness-generic-csrf", "weakness-candidate-state-change-authz"]
+    assert payload["knowledge_items"][0] == dup  # existing id kept, seed duplicate dropped
+    assert payload["metadata"]["weakness_item_count"] == 1

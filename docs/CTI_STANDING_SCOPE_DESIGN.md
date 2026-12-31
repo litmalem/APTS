@@ -1,6 +1,6 @@
 # Desain: Standing Scope untuk CTI_SOURCE_READ
 
-Status: **S1–S4 diimplementasi (2026-12-31), belum di-commit.** S5 (konsol) & S6 (live) menyusul.
+Status: **S1–S5 diimplementasi (2026-12-31), belum di-commit.** S6 (live) menyusul.
 Migrasi `sql/05_*` **belum** diterapkan ke DB live (`aptsGS/data/governance.sqlite3`).
 Tanggal: 2026-12-31
 
@@ -8,7 +8,9 @@ Implementasi: `app/scope_binding.py` (fungsi murni), `app/models.py` (`binding_m
 `mission_id_prefix`), `app/governance_service.py` (create/evaluate/revalidate),
 `app/repositories.py`, `app/console_api.py` (revisi wajib mempertahankan mode),
 `sql/05_standing_cti_scope.sql` + `_sqlite.sql`, `scripts/apply_standing_cti_scope_migration.py`,
-`tests/test_standing_cti_scope.py` (37 test).
+`tests/test_standing_cti_scope.py` (37 test). S5: `gss_web/static/app.js` + `style.css` (mode binding, prefix, badge STANDING CTI), `tests/test_standing_cti_scope_console.py` (4 test).
+
+**Peringatan sampai S6:** API GSS :8770 yang berjalan masih kode lama; jangan menyimpan scope STANDING_CTI dari konsol sebelum migrasi diterapkan dan GSS di-restart (kode lama akan mengabaikan field binding).
 
 ## 1. Masalah
 

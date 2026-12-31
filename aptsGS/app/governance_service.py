@@ -150,6 +150,8 @@ class GovernanceService:
             contract_payload["hash_schema"] = SCOPE_HASH_SCHEMA_STANDING
         contract_hash = sha256_json(contract_payload)
 
+        if binding_mode != SCOPE_BINDING_MISSION and not self._scope_binding_columns_present():
+            raise GovernanceError("Standing scope requires the sql/05 standing CTI scope migration")
         self.repo.insert_scope_contract({
             "scope_contract_id": scope_contract_id,
             "mission_id": request.mission_id,
@@ -230,6 +232,10 @@ class GovernanceService:
             # Never leave a standing request stored as something else.
             raise GovernanceError("Standing scope binding was not persisted; apply sql/05 migration")
         return stored or contract_payload
+
+    def _scope_binding_columns_present(self) -> bool:
+        checker = getattr(self.repo, "scope_binding_columns_present", None)
+        return bool(checker()) if checker else False
 
     # ---------- Authorization ----------
     def evaluate_authorization(

@@ -76,7 +76,7 @@ def _record_knowledge_absence(pentest, run, knowledge_run, orchestration_id, mis
         return None
 
 
-def _weakness_knowledge_items(knowledge_run) -> list[dict]:
+def _weakness_knowledge_items(knowledge_run, surface_supplement=None) -> list[dict]:
     """CWE WEAKNESS_PATTERN seeds for CVE-less targets — same source as the operator UI
     path (pentest_subsystem.web_ui). Every seed is gated against the observed
     enumeration surface, so a run exposing no matching surface yields [] (unchanged
@@ -84,7 +84,24 @@ def _weakness_knowledge_items(knowledge_run) -> list[dict]:
     OPEN/UNVALIDATED until Stage-6 controlled validation."""
     from pentest_subsystem.cti_hypothesis_adapter import build_weakness_knowledge_items
     from pentest_subsystem.knowledge_packs import weakness_seeds
-    return build_weakness_knowledge_items(knowledge_run, weakness_seeds()) or []
+    return build_weakness_knowledge_items(knowledge_run, weakness_seeds(),
+                                          surface_supplement=surface_supplement) or []
+
+
+def _surface_supplement_for(pentest, run):
+    """S4: sealed surface supplement for the STORED run (lineage-verified, persisted
+    idempotently in its sidecar). Fail-open: None keeps today's behaviour."""
+    try:
+        from pentest_subsystem.surface_supplement_service import ensure_for_run
+        return ensure_for_run(pentest, run)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.info("surface supplement unavailable enum=%s reason=%s", run.get("enumeration_run_id"), exc)
+        return None
+
+
+def supplement_ref_if_used(knowledge_run, knowledge_items, supplement):
+    from pentest_subsystem.surface_supplement_service import supplement_ref_if_used as _ref
+    return _ref(knowledge_run, knowledge_items, supplement)
 
 
 def deliver(service, mission_id: str, *, pentest=None, discovery_readiness=None,
@@ -96,6 +113,7 @@ def deliver(service, mission_id: str, *, pentest=None, discovery_readiness=None,
 
     from pentest_subsystem.vulnerability_hypothesis import (
         VULNERABILITY_HYPOTHESIS_RUN_REQUEST_SCHEMA_VERSION,
+        VULNERABILITY_HYPOTHESIS_RUN_REQUEST_SCHEMA_VERSION_V2,
         VulnerabilityHypothesisAgentValidationError,
         VulnerabilityHypothesisAgentConflict,
         VulnerabilityHypothesisAgentRepositoryError,
@@ -146,7 +164,8 @@ def deliver(service, mission_id: str, *, pentest=None, discovery_readiness=None,
         try:
             knowledge_items = build_knowledge_items(knowledge_run)
             weakness_count = 0
-            weakness_items = _weakness_knowledge_items(knowledge_run)
+            supplement = _surface_supplement_for(pentest, run)
+            weakness_items = _weakness_knowledge_items(knowledge_run, supplement)
             if weakness_items:
                 seen_ids = {it.get("knowledge_id") for it in knowledge_items}
                 extra = [it for it in weakness_items if it.get("knowledge_id") not in seen_ids]
@@ -171,8 +190,10 @@ def deliver(service, mission_id: str, *, pentest=None, discovery_readiness=None,
             continue
 
         digest = hashlib.sha256(("vh-auto:" + str(orchestration_id)).encode("utf-8")).hexdigest()[:48]
+        supplement_ref = supplement_ref_if_used(knowledge_run, knowledge_items, supplement)
         payload = {
-            "schema_version": VULNERABILITY_HYPOTHESIS_RUN_REQUEST_SCHEMA_VERSION,
+            "schema_version": (VULNERABILITY_HYPOTHESIS_RUN_REQUEST_SCHEMA_VERSION_V2 if supplement_ref
+                               else VULNERABILITY_HYPOTHESIS_RUN_REQUEST_SCHEMA_VERSION),
             "request_id": "hypreq-" + digest,
             "idempotency_key": "idem-hypreq-" + digest,
             "actor": "mission-auto-cti-hypothesis",
@@ -190,6 +211,8 @@ def deliver(service, mission_id: str, *, pentest=None, discovery_readiness=None,
             from pentest_subsystem.knowledge_packs import WEAKNESS_SEED_REGISTRY_VERSION
             payload["metadata"]["weakness_seed_registry"] = WEAKNESS_SEED_REGISTRY_VERSION
             payload["metadata"]["weakness_item_count"] = weakness_count
+        if supplement_ref:
+            payload["surface_supplement"] = supplement_ref
         try:
             result = pentest.run_vulnerability_hypothesis(orchestration_id, payload)
         except (VulnerabilityHypothesisAgentConflict, VulnerabilityHypothesisAgentValidationError,
@@ -207,6 +230,7 @@ def deliver(service, mission_id: str, *, pentest=None, discovery_readiness=None,
             "enumeration_run_id": enumeration_run_id,
             "vulnerability_hypothesis_run_id": run_obj.get("vulnerability_hypothesis_run_id"),
             "knowledge_item_count": len(knowledge_items),
+            **({"surface_supplement_id": supplement_ref["supplement_id"]} if supplement_ref else {}),
             "hypothesis_count": len(output.get("vulnerability_hypotheses", []) or []),
             "created": result.get("created", False),
             "target_actuation": False,

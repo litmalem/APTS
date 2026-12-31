@@ -120,7 +120,7 @@ def test_corrupt_binding_mode_fails_closed(service):
 def test_unmigrated_database_reads_scopes_as_mission_bound(legacy_service):
     scope = legacy_service.create_scope_contract(ScopeContractCreate(**_mission_payload()))
     assert scope["binding_mode"] == "MISSION"
-    with pytest.raises(Exception):
+    with pytest.raises(GovernanceError, match="sql/05"):
         legacy_service.create_scope_contract(ScopeContractCreate(**_standing_payload()))
     rows = legacy_service.repo.db.fetch_all("SELECT scope_contract_id FROM gov_scope_contracts")
     assert [r["scope_contract_id"] for r in rows] == [scope["scope_contract_id"]]

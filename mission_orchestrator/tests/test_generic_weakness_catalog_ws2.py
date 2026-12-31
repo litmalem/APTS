@@ -50,9 +50,12 @@ def test_catalog_seeds_are_target_agnostic_data():
 
 
 def test_registry_default_is_generic_catalog():
+    # v3 (S3, RANCANGAN_CELAH_PERMUKAAN_SEED_CWE.md): evidence-tier seeds unchanged and
+    # first, followed by the passive SURFACE_CANDIDATE tier.
+    from pentest_subsystem.knowledge_packs.generic_weakness_catalog import GENERIC_CANDIDATE_SEEDS
     ids = [s["knowledge_id"] for s in weakness_seeds()]
-    assert ids == [s["knowledge_id"] for s in GENERIC_WEAKNESS_SEEDS]
-    assert WEAKNESS_SEED_REGISTRY_VERSION.startswith("weakness-seed-registry-v2")
+    assert ids == [s["knowledge_id"] for s in GENERIC_WEAKNESS_SEEDS] + [s["knowledge_id"] for s in GENERIC_CANDIDATE_SEEDS]
+    assert WEAKNESS_SEED_REGISTRY_VERSION.startswith("weakness-seed-registry-v3")
     assert GENERIC_WEAKNESS_CATALOG_VERSION
 
 
@@ -77,7 +80,11 @@ def test_surface_selectors_are_honest_absent_feature_skips_seed():
         _endpoint(endpoint="/static/app.js"),
     )
     items = adapter.build_weakness_knowledge_items(run, weakness_seeds(), with_attack_chain=False)
-    assert items == []
+    # Evidence tier: nothing (token observed -> no CWE-352; no reflected/object-ref signal).
+    assert [i for i in items if not i["source"]["source_ref"].startswith("knowledge-pack://weakness/candidate/")] == []
+    # v3 candidate tier: the POST is state-changing (protocol fact) -> only the CWE-862
+    # candidate; the CSRF candidate must NOT fire because the token WAS observed.
+    assert [i["knowledge_id"] for i in items] == ["weakness-candidate-state-change-authz"]
 
 
 def test_surfaceless_enumeration_is_byte_identical_empty():

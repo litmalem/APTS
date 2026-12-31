@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from .console_auth import require, capabilities
 from .models import ScopeContractCreate
-from .governance_service import _aware_utc
+from .governance_service import GovernanceError, _aware_utc
 
 class Change(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
@@ -165,6 +165,8 @@ def create_router(get_service):
                     workflow_profile=profile,
                 )
             except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            except GovernanceError as exc:
                 raise HTTPException(422, str(exc)) from exc
             if body.previous_id:
                 s.repo.db.execute("UPDATE gov_scope_contracts SET status='REVOKED',updated_at=UTC_TIMESTAMP() WHERE scope_contract_id=%(id)s", {'id': body.previous_id})

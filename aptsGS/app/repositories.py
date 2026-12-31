@@ -62,6 +62,17 @@ class GovernanceRepository:
             row,
         )
 
+    def scope_binding_columns_present(self) -> bool:
+        if self.db.driver == "sqlite":
+            rows = self.db.fetch_all('PRAGMA table_info("gov_scope_contracts")')
+            names = {r["name"] for r in rows}
+        else:
+            rows = self.db.fetch_all(
+                "SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='gov_scope_contracts'", {})
+            names = {r["name"] for r in rows}
+        return {"binding_mode", "mission_id_prefix"} <= names
+
     def insert_scope_targets(self, rows: Iterable[dict]) -> None:
         self.db.execute_many(
             """
