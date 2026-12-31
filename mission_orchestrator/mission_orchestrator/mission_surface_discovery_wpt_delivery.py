@@ -75,6 +75,18 @@ def _drive(wpt: WPTIntakeService, request: dict) -> dict:
     if record["authority_snapshot"]["execution_status"] != "EXECUTABLE":
         state.update(execution_status="BLOCKED", reason_code="WPT_DISCOVERY_ADAPTER_UNAVAILABLE")
         return state
+    if admission.get("status") == "RESULT_STORED":
+        # The sealed result is already stored; re-admission is refused by design.
+        # Only the WPT result callback may still be missing (e.g. it was rejected
+        # once), so replay it from the stored record: no new run, no target I/O.
+        delivery = _replay_stored_result(wpt, request)
+        state["stage6_result_delivery"] = delivery
+        if delivery.get("status") == "DELIVERED":
+            state.update(execution_status="RESULT_RECEIVED", reason_code=None)
+        else:
+            state.update(execution_status="AWAITING_RESULT",
+                         reason_code=delivery.get("reason_code") or "WPT_RESULT_CALLBACK_PENDING")
+        return state
     if admission.get("status") != "REQUEST_CREATED":
         state.update(execution_status="BLOCKED" if admission.get("status") == "BLOCKED" else "AWAITING_AUTHORIZATION",
                      reason_code=admission.get("reason_code") or "STAGE6_REQUEST_PENDING")
@@ -123,6 +135,43 @@ def _publish_runtime_job_status(request: dict, runtime: dict) -> dict:
         LOGGER.info("Discovery WPT job status deferred intake=%s status=%s reason=%s",
                     request["intake_id"], job_status, type(exc).__name__)
         return {"status": "PENDING", "error_code": type(exc).__name__[:80]}
+
+
+# (intake_id, record_sha256) whose WPT result callback was accepted in this process;
+# avoids re-posting every sweep. A restart replays once (WPT answers idempotently).
+_RESULT_REPLAYED: set = set()
+
+
+def _replay_stored_result(wpt: WPTIntakeService, request: dict) -> dict:
+    """Re-deliver an already sealed discovery result to the WPT job (read-only replay)."""
+    stored = wpt.repository.get_result(request["intake_id"])
+    if not stored:
+        return {"status": "PENDING", "reason_code": "WPT_RESULT_NOT_STORED"}
+    key = (request["intake_id"], (stored["record"].get("integrity") or {}).get("canonical_sha256"))
+    if key in _RESULT_REPLAYED:
+        return {"status": "DELIVERED", "replayed": False}
+    from execution_subsystem.wpt_job_callback import publish_stage6_result, publish_job_status
+    from .mission_wpt_preparation import _runtime_authorization_provenance
+    try:
+        callback = publish_stage6_result(request, stored["record"])
+    except Exception as exc:
+        callback = {"status": "PENDING", "reason_code": type(exc).__name__[:80]}
+    if callback.get("status") != "DELIVERED":
+        # WPT refuses a result until the job carries authorization provenance;
+        # replay it from the terminal attempt (same rule as the enumeration outbox).
+        provenance = _runtime_authorization_provenance(stored["record"].get("execution_id"))
+        if provenance:
+            try:
+                publish_job_status(request, provenance, "RUNNING")
+                callback = publish_stage6_result(request, stored["record"])
+            except Exception as exc:
+                callback = {"status": "PENDING", "reason_code": type(exc).__name__[:80]}
+    if callback.get("status") == "DELIVERED":
+        _RESULT_REPLAYED.add(key)
+        return {**callback, "replayed": True}
+    LOGGER.info("Discovery WPT result replay deferred intake=%s reason=%s",
+                request["intake_id"], callback.get("reason_code"))
+    return callback
 
 
 def _binding_has_discovery(service, mission_id: str) -> bool | None:

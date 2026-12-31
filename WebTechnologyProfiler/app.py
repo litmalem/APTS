@@ -367,11 +367,18 @@ def stage6_job_id(intake_id):
     return 'wpt-' + hashlib.sha256(intake_id.encode('utf-8')).hexdigest()[:32]
 
 
+# Integer byte counters declared by web-surface-discovery-v1 (baseline / sources).
+_DISCOVERY_BYTE_COUNT_KEYS=frozenset({'body_bytes','body_bytes_observed'})
+
+
 def _discovery_result_has_raw(value):
     """True if a surface-discovery result carries any raw body/cookie/token/credential.
 
     A ``*_sha256`` key is a digest reference (never raw content) and is exempt from
-    the body/raw substring rule; everything else keeps the strict marker check.
+    the body/raw substring rule. The contract's byte counters (``body_bytes``,
+    ``body_bytes_observed``) are exempt only while they hold a non-negative integer;
+    any other value under those keys is treated as raw. Everything else keeps the
+    strict marker check.
     """
     forbidden={'body','body_html','raw','raw_body','raw_content','html','html_content',
                'response_body','response_headers','response_b64','headers','cookie','cookies',
@@ -382,6 +389,9 @@ def _discovery_result_has_raw(value):
             norm=str(key).lower().replace('-','_')
             if norm.endswith('_sha256'):
                 if _discovery_result_has_raw(item):return True
+                continue
+            if norm in _DISCOVERY_BYTE_COUNT_KEYS:
+                if isinstance(item,bool) or not isinstance(item,int) or item<0:return True
                 continue
             if (norm in forbidden
                     or any(marker in norm for marker in ('raw','body','cookie','authorization','token','credential','secret'))
